@@ -46,6 +46,7 @@ mobile/ios/.symlinks/
 release/*.apk
 release/*.aab
 release/*.sha1
+release/*.zip
 
 # Supabase CLI temporary files
 supabase/.temp/

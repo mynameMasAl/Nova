@@ -15,6 +15,7 @@ from openai import AsyncOpenAI
 
 from ..config import NovaSettings, get_settings
 from ..db.repositories import NovaRepository
+from .quota import record_usage
 
 try:
     from google import genai
@@ -68,6 +69,20 @@ class LLMRouter:
             return
         spent = float(self.repo.local.get_pref("ai_spent_usd", 0.0))
         self.repo.local.set_pref("ai_spent_usd", round(spent + cost_usd, 6))
+
+    def _track_response(self, resp: LLMResponse) -> None:
+        if self.repo is None:
+            return
+        p = resp.provider.lower()
+        key = "deepseek" if "deepseek" in p else ("gemini_flash" if "gemini" in p else "free_local")
+        record_usage(
+            self.repo.local,
+            key,
+            count=1,
+            input_tokens=resp.input_tokens,
+            output_tokens=resp.output_tokens,
+            cost_usd=resp.estimated_cost_usd,
+        )
 
     @staticmethod
     def _estimate_deepseek_cost(model: str, in_tok: int, out_tok: int) -> float:
@@ -157,6 +172,7 @@ class LLMRouter:
                         )
                         if resp.provider == "deepseek":
                             self._record_spend(resp.estimated_cost_usd)
+                        self._track_response(resp)
                         return resp
                     except Exception as exc:
                         logger.warning("Server ai-proxy percobaan %d gagal: %s", attempt + 1, exc)
@@ -506,8 +522,12 @@ class LLMRouter:
                     },
                 )
                 resp.raise_for_status()
+                if self.repo is not None:
+                    record_usage(self.repo.local, "gemini_flash", count=1)
                 return str(resp.json().get("text") or "").strip()
         except Exception as exc:
+            if "429" in str(exc) and self.repo is not None:
+                record_usage(self.repo.local, "gemini_flash", count=1, rate_limited=True)
             logger.warning("Vision via ai-proxy gagal: %s", exc)
             return ""
 

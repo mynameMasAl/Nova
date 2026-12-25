@@ -684,6 +684,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                           '• WhatsApp: menangkap ringkasan notifikasi penting & pesan gateway.\n'
                           '• Discord: merangkum info server/channel kampus sesuai aturan di Desktop.',
                         ),
+                        onOpenUsageQuota: _showUsageQuotaSheet,
                         onOpenNotifPref: () => _showChoiceSheet(
                           'Notifikasi',
                           const [
@@ -793,6 +794,139 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
           ),
         );
       },
+    );
+  }
+
+  Future<void> _showUsageQuotaSheet() async {
+    final p = widget.controller.palette;
+    await showNovaGlassSheet<void>(
+      context: context,
+      palette: p,
+      builder: (ctx) => AnimatedBuilder(
+        animation: widget.controller,
+        builder: (_, _) {
+          final rows = widget.controller.usageSnapshot;
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Batas penggunaan',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: p.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Sisa kuota, pemakaian saat ini, dan jadwal reset per provider.',
+                  style: TextStyle(fontSize: 13, color: p.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                for (final row in rows) ...[
+                  LiquidGlassSurface(
+                    palette: p,
+                    borderRadius: 18,
+                    subtle: true,
+                    customShadow: const [],
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${row['label']}',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.textPrimary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${row['remaining_display']}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: row['rate_limited'] == true ||
+                                        ((row['ratio'] as double) >= 0.7)
+                                    ? NovaPalette.warning
+                                    : NovaPalette.success,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Dipakai: ${row['used_display']} · Reset: ${row['reset_every']} (${row['reset_in']})',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: p.textSecondary,
+                          ),
+                        ),
+                        if (row['ratio'] is double && (row['ratio'] as double) > 0) ...[
+                          const SizedBox(height: 6),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: row['ratio'] as double,
+                              minHeight: 5,
+                              backgroundColor:
+                                  Colors.white.withValues(alpha: 0.12),
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                (row['ratio'] as double) >= 0.7
+                                    ? NovaPalette.warning
+                                    : NovaPalette.accent,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 4),
+                        Text(
+                          '${row['note']}',
+                          style: TextStyle(fontSize: 11, color: p.textDim),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                const SizedBox(height: 4),
+                Text(
+                  'Dihitung dari log lokal perangkat ini dengan batas referensi; saldo/kuota resmi mengikuti Google AI Studio & DeepSeek.',
+                  style: TextStyle(fontSize: 11, color: p.textDim),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: NovaSecondaryPillButton(
+                        palette: p,
+                        label: 'Reset lokal',
+                        height: 42,
+                        onTap: () => widget.controller.resetUsageCounters(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: NovaPrimaryPillButton(
+                        label: 'Tutup',
+                        height: 42,
+                        onTap: () => Navigator.pop(ctx),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -2108,6 +2242,7 @@ class _PengaturanTab extends StatelessWidget {
     required this.onOpenGoogleAccount,
     required this.onOpenDesktopStatus,
     required this.onOpenServices,
+    required this.onOpenUsageQuota,
     required this.onOpenNotifPref,
     required this.onOpenVoiceSettings,
     required this.onOpenVoiceLang,
@@ -2119,6 +2254,7 @@ class _PengaturanTab extends StatelessWidget {
   final VoidCallback onOpenGoogleAccount;
   final VoidCallback onOpenDesktopStatus;
   final VoidCallback onOpenServices;
+  final VoidCallback onOpenUsageQuota;
   final VoidCallback onOpenNotifPref;
   final VoidCallback onOpenVoiceSettings;
   final VoidCallback onOpenVoiceLang;
@@ -2209,6 +2345,14 @@ class _PengaturanTab extends StatelessWidget {
                 title: 'Layanan terhubung',
                 subtitle: 'Gmail, Kalender, WhatsApp, Discord',
                 onTap: onOpenServices,
+              ),
+              NovaDivider(palette: p),
+              _SettingsRow(
+                palette: p,
+                iconKey: 'clock',
+                title: 'Batas penggunaan',
+                subtitle: 'Sisa kuota, pemakaian & jadwal reset',
+                onTap: onOpenUsageQuota,
               ),
             ],
           ),

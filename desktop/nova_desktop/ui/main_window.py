@@ -284,6 +284,7 @@ class NovaMainWindow(QMainWindow):
             self._palette,
             self.svc.settings,
             on_test_whatsapp=self._test_whatsapp_webhook,
+            local_store=self.svc.repo.local,
         )
 
         self._pages = {

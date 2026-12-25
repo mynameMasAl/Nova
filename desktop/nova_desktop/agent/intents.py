@@ -233,7 +233,7 @@ def _normalize(text: str) -> str:
 
 
 _APP_PREFIX_RE = re.compile(
-    r"^(?:aplikasi|app|program|software|jendela|window)\s+",
+    r"^(?:(?:di\s+(?:desktop|laptop|pc)(?:\s+(?:saya|aku|ku))?\s+)|(?:aplikasi|app|program|software|jendela|window)\s+)+",
     re.IGNORECASE,
 )
 _TARGET_SUFFIX_RE = re.compile(

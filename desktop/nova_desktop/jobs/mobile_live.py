@@ -120,7 +120,17 @@ class MobileWorker:
             if not isinstance(text, str) or not 0 < len(text.strip()) <= 600:
                 raise ValueError("Invalid instruction")
             self.check_owner(uid)
-            text = re.sub(r"(?i)\s+di\s+(?:laptop|pc)(?:\s+(?:saya|aku))?[.!?]*$", "", text.strip())
+            # Strip location filler ("di desktop saya", "di laptop", "di pc") anywhere so fast-intents hit instantly.
+            text = re.sub(
+                r"(?i)\s+di\s+(?:laptop|desktop|pc)(?:\s+(?:saya|aku|ku))?(?=\s|[.!?]*$)",
+                "",
+                text.strip(),
+            ).strip()
+            # A brand-new explicit command from the user's phone clears any stale emergency-stop flag.
+            open_tool = self.agent.tools.get("screen_open") if hasattr(self.agent, "tools") else None
+            st = getattr(open_tool, "state", None) or getattr(getattr(open_tool, "controller", None), "state", None)
+            if st is not None and hasattr(st, "reset"):
+                st.reset()
             if text.lower().rstrip("?.!") in {"cek status laptop", "status laptop", "cek jam laptop", "jam laptop"}:
                 state["final"] = {"status":"done", "result":{"reply":datetime.now().strftime("Laptop terhubung. Jam laptop %H.%M.")}}
                 turn = None

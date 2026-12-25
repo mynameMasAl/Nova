@@ -95,12 +95,15 @@ void main() {
       await tester.tap(find.text('Pengaturan'));
       await pumpFrames();
       expect(find.text('Akun & koneksi'), findsOneWidget);
+      expect(find.text('Batas penggunaan'), findsOneWidget);
 
+      final settingsList = find.byType(ListView).last;
+      await tester.drag(settingsList, const Offset(0, -180));
+      await pumpFrames(6);
       await tester.tap(find.text('Tampilan'));
       await pumpFrames(6);
       expect(ctrl.darkMode, isFalse);
 
-      final settingsList = find.byType(ListView).last;
       await tester.drag(settingsList, const Offset(0, -160));
       await pumpFrames(6);
       await tester.tap(find.text('Bold'));
@@ -110,7 +113,7 @@ void main() {
       await tester.drag(settingsList, const Offset(0, -350));
       await pumpFrames(6);
       expect(find.text('Nova Pill'), findsOneWidget);
-      await tester.drag(settingsList, const Offset(0, -560));
+      await tester.drag(settingsList, const Offset(0, -680));
       await pumpFrames(6);
 
       await tester.tap(find.text('Besar'));

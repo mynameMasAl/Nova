@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...agent.llm import probe_gemini_key
+from ...agent.quota import get_usage_snapshot, reset_usage_state
 from ...config import NovaSettings
 from ...tools.gmail_tool import authorize_google_workspace, load_google_credentials
 from ..icons import load_svg_icon, load_svg_pixmap
@@ -524,6 +525,92 @@ class ActivityLogDialog(NovaGlassDialog):
         self.footer_lay.addWidget(close_btn)
 
 
+class UsageQuotaDialog(NovaGlassDialog):
+    """Liquid Glass dialog displaying local provider usage, remaining quota, and reset intervals."""
+
+    def __init__(
+        self,
+        palette: ThemePalette,
+        local_store: Any = None,
+        on_reset: Optional[Callable[[], None]] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(
+            "Batas penggunaan",
+            "Ringkasan pemakaian saat ini, estimasi sisa kuota, dan jadwal reset per provider.",
+            icon_name="clock_sm",
+            palette=palette,
+            width=600,
+            parent=parent,
+        )
+        self._local_store = local_store
+        self._on_reset = on_reset
+        self._rows_container = QVBoxLayout()
+        self._rows_container.setSpacing(10)
+        self.body_lay.addLayout(self._rows_container)
+
+        note = QLabel(
+            "Angka dihitung dari log lokal perangkat ini dan estimasi batas referensi gratis. "
+            "Sisa kuota resmi tetap mengikuti server Google AI Studio & DeepSeek."
+        )
+        note.setWordWrap(True)
+        note.setStyleSheet(f"font-size: 12px; color: {palette.text_muted};")
+        self.body_lay.addWidget(note)
+
+        reset_btn = self.make_pill_button("Reset penghitung lokal", primary=False, height=42)
+        reset_btn.clicked.connect(self._reset_counters)
+        close_btn = self.make_pill_button("Tutup", primary=True, height=42)
+        close_btn.clicked.connect(self.accept)
+        self.footer_lay.addWidget(reset_btn)
+        self.footer_lay.addStretch(1)
+        self.footer_lay.addWidget(close_btn)
+        self._render_rows()
+
+    def _clear_rows(self) -> None:
+        while self._rows_container.count():
+            item = self._rows_container.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+
+    def _render_rows(self) -> None:
+        self._clear_rows()
+        rows = get_usage_snapshot(self._local_store)
+        p = self._palette
+        for row in rows:
+            card = GlassCard("inner")
+            lay = QVBoxLayout(card)
+            lay.setContentsMargins(16, 12, 16, 12)
+            lay.setSpacing(6)
+            top = QHBoxLayout()
+            name = QLabel(row["label"])
+            name.setStyleSheet("font-size: 13px; font-weight: 600;")
+            rem_color = p.warning if row["rate_limited"] else (p.success if row["ratio"] < 0.7 else p.warning)
+            rem = QLabel(row["remaining_display"])
+            rem.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {rem_color};")
+            top.addWidget(name, 1)
+            top.addWidget(rem)
+            lay.addLayout(top)
+
+            mid = QLabel(f"Dipakai: {row['used_display']}  ·  Reset: {row['reset_every']} (berikutnya {row['reset_in']})")
+            mid.setWordWrap(True)
+            mid.setStyleSheet(f"font-size: 12px; color: {p.text_secondary};")
+            lay.addWidget(mid)
+
+            sub = QLabel(row["note"])
+            sub.setWordWrap(True)
+            sub.setStyleSheet(f"font-size: 11px; color: {p.text_muted};")
+            lay.addWidget(sub)
+            self._rows_container.addWidget(card)
+
+    def _reset_counters(self) -> None:
+        reset_usage_state(self._local_store)
+        if self._on_reset:
+            self._on_reset()
+        self._render_rows()
+        self.show_notice("Penghitung kuota lokal sudah direset.", ok=True)
+
+
 class PengaturanView(QWidget):
     """3-column Liquid Glass settings layout matching Desktop · 05 Pengaturan."""
 
@@ -540,6 +627,7 @@ class PengaturanView(QWidget):
         palette: ThemePalette,
         settings: NovaSettings,
         on_test_whatsapp: Optional[Callable[[], str]] = None,
+        local_store: Any = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -547,6 +635,7 @@ class PengaturanView(QWidget):
         self._settings = settings
         self._prefs: dict[str, Any] = {}
         self._on_test_whatsapp = on_test_whatsapp
+        self._local_store = local_store
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(32, 24, 32, 24)
@@ -615,6 +704,7 @@ class PengaturanView(QWidget):
         self._db_status_lbl = QLabel("Terhubung")
         acc_lay.addWidget(self._action_row("shield", "Akun Google", "Klik untuk keluar sesi", QLabel("Aktif"), self.sign_out_requested.emit, sub_label_widget=self._google_user_sub))
         acc_lay.addWidget(self._action_row("monitor", "Layanan AI", "Server Supabase · Cadangan Ollama", QLabel("Atur"), self._open_ai_dialog))
+        acc_lay.addWidget(self._action_row("clock_sm", "Batas penggunaan", "Sisa kuota & jadwal reset provider", QLabel("Lihat"), self._open_quota_dialog))
         acc_lay.addWidget(self._action_row("research_card", "Basis data", "Supabase · PostgreSQL", self._db_status_lbl, lambda: None))
         col1.addWidget(acc_card)
         col1.addStretch(1)
@@ -955,6 +1045,10 @@ class PengaturanView(QWidget):
                     "discord_channel_ids": dlg.channel_ids_input.text().strip(),
                 }
             )
+
+    def _open_quota_dialog(self) -> None:
+        dlg = UsageQuotaDialog(self._palette, local_store=self._local_store, parent=self)
+        dlg.exec()
 
     def _open_ai_dialog(self) -> None:
         dlg = AIKeysDialog(self._settings, self._prefs, self._palette, parent=self)

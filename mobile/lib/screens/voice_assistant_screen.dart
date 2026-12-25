@@ -42,6 +42,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     final bool wasFree = _freeLive;
     final bool quotaHit = status.toLowerCase().contains('kuota');
     if (session != null && quotaHit && mounted) {
+      widget.controller.recordUsage('gemini_live', rateLimited: true);
       await session.close();
       if (!mounted || _live != session) return;
       setState(() => _live = null);
@@ -88,6 +89,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
           });
         }
         final bool ok = await widget.controller.listenViaAndroidSpeech();
+        widget.controller.recordUsage('free_local');
         if (!mounted || !_freeLive) break;
         if (!ok) {
           _endLive('Live Gratis berhenti — periksa izin mikrofon di Pengaturan.');
@@ -124,7 +126,10 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
       _live = session;
     });
     await widget.controller.stopListening();
-    if (mounted && _live == session) await session.start();
+    if (mounted && _live == session) {
+      widget.controller.recordUsage('gemini_live');
+      await session.start();
+    }
   }
 
   final TextEditingController _textCtrl = TextEditingController();

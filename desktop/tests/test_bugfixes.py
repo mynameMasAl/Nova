@@ -320,3 +320,36 @@ def test_full_desktop_access_executes_without_approval_and_live_view_hidden(tmp_
     assert win.live_view.isVisible() is False
     assert win.suara_view._live_btn.isHidden() is True
     win.close()
+
+
+def test_quota_tracking_and_reset_windows(tmp_path: Path) -> None:
+    from nova_desktop.agent.quota import get_usage_snapshot, record_usage, reset_usage_state
+    from nova_desktop.db.local_store import LocalStore
+
+    local = LocalStore(tmp_path / "quota.db")
+    record_usage(local, "gemini_live", count=2, rate_limited=True)
+    record_usage(local, "deepseek", count=3, input_tokens=500, output_tokens=200, cost_usd=0.01)
+    record_usage(local, "free_local", count=5)
+    snap = {row["key"]: row for row in get_usage_snapshot(local)}
+    assert "2 / 10 sesi" in snap["gemini_live"]["used_display"]
+    assert snap["gemini_live"]["rate_limited"] is True
+    assert "Tiap 24 jam" in snap["gemini_live"]["reset_every"]
+    assert "3 req" in snap["deepseek"]["used_display"]
+    assert "Tiap 30 hari" in snap["deepseek"]["reset_every"]
+    assert "Tanpa batas" in snap["free_local"]["remaining_display"]
+    reset_usage_state(local)
+    snap2 = {row["key"]: row for row in get_usage_snapshot(local)}
+    assert "0 / 10 sesi" in snap2["gemini_live"]["used_display"]
+
+
+def test_mobile_blender_phrase_and_stale_stop_cleared(monkeypatch) -> None:
+    monkeypatch.setattr(
+        dc,
+        "_INSTALLED_APPS_CACHE",
+        [("Blender 4.2", "BlenderFoundation.Blender_ppwjx1n5r4v9t!BLENDER")],
+    )
+    i = detect_fast_intent("Oke Nova Coba kamu buka di desktop saya aplikasi blender 3D")
+    assert i is not None and i.tool_name == "screen_open"
+    assert "blender" in i.arguments["target"].lower()
+    i2 = detect_fast_intent("Oke Nova Coba kamu buka di desktop saya aplikasi Blender 4.2")
+    assert i2 is not None and i2.tool_name == "screen_open"

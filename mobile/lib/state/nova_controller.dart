@@ -188,6 +188,46 @@ class NovaController extends ChangeNotifier {
   String _previewingVoiceId = '';
   String _lastTtsProvider = '';
   String _lastTtsError = '';
+  Map<String, dynamic> _usageStats = <String, dynamic>{};
+
+  static const Map<String, ({String label, String unit, double? limit, int resetHours, String note})>
+  quotaMeta = {
+    'gemini_live': (
+      label: 'Gemini Live (WebRTC)',
+      unit: 'sesi',
+      limit: 10,
+      resetHours: 24,
+      note: 'Kuota harian akun Google; saat 429 otomatis beralih ke Live Gratis.',
+    ),
+    'gemini_flash': (
+      label: 'Gemini 2.5 Flash (Cadangan & Vision)',
+      unit: 'req',
+      limit: 250,
+      resetHours: 24,
+      note: 'Batas referensi free tier per 24 jam.',
+    ),
+    'deepseek': (
+      label: 'DeepSeek Chat (Utama · ai-proxy)',
+      unit: 'req',
+      limit: 500,
+      resetHours: 24 * 30,
+      note: 'Batas referensi lokal per 30 hari (anggaran USD dikelola di Desktop).',
+    ),
+    'free_local': (
+      label: 'Live Gratis & Lokal (STT · Edge TTS)',
+      unit: 'panggilan',
+      limit: null,
+      resetHours: 24,
+      note: 'Gratis tanpa batas kuota (statistik direset tiap 24 jam).',
+    ),
+    'groq': (
+      label: 'Groq Free Tier (Opsional)',
+      unit: 'req',
+      limit: 100,
+      resetHours: 24,
+      note: 'Referensi: 10 RPM / 100 RPD; Whisper 30 mnt/jam & 2 jam/hari.',
+    ),
+  };
 
   bool _desktopOnline = false;
   bool _loading = false;
@@ -336,10 +376,128 @@ class NovaController extends ChangeNotifier {
       prefs.getString('novaSpeechRate') ?? 'Normal',
     );
     _loadCachedBriefing(prefs);
+    _loadUsageStats(prefs);
     _bindVoiceChannel();
     _bindSystemChannel();
     unawaited(refreshSystemPermissions());
     notifyListeners();
+  }
+
+  void _loadUsageStats(SharedPreferences prefs) {
+    final String raw = prefs.getString('novaUsageStatsJson') ?? '';
+    if (raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          _usageStats = decoded;
+        }
+      } catch (_) {}
+    }
+    _rollUsageWindows();
+  }
+
+  bool _rollUsageWindows() {
+    final DateTime now = DateTime.now().toUtc();
+    bool changed = false;
+    quotaMeta.forEach((key, meta) {
+      final dynamic existing = _usageStats[key];
+      DateTime? resetAt;
+      if (existing is Map) {
+        resetAt = DateTime.tryParse((existing['reset_at'] ?? '').toString());
+      }
+      if (existing is! Map || resetAt == null || !now.isBefore(resetAt)) {
+        _usageStats[key] = <String, dynamic>{
+          'used': 0,
+          'rate_limited': false,
+          'reset_at': now.add(Duration(hours: meta.resetHours)).toIso8601String(),
+        };
+        changed = true;
+      }
+    });
+    if (changed) {
+      _savePrefString('novaUsageStatsJson', jsonEncode(_usageStats));
+    }
+    return changed;
+  }
+
+  void recordUsage(String providerKey, {int count = 1, bool rateLimited = false}) {
+    if (!quotaMeta.containsKey(providerKey)) return;
+    _rollUsageWindows();
+    final Map<String, dynamic> bucket = Map<String, dynamic>.from(
+      (_usageStats[providerKey] as Map?) ?? <String, dynamic>{},
+    );
+    bucket['used'] = ((bucket['used'] as num?)?.toInt() ?? 0) + count;
+    if (rateLimited) bucket['rate_limited'] = true;
+    _usageStats[providerKey] = bucket;
+    _savePrefString('novaUsageStatsJson', jsonEncode(_usageStats));
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> resetUsageCounters() async {
+    final DateTime now = DateTime.now().toUtc();
+    _usageStats = {
+      for (final entry in quotaMeta.entries)
+        entry.key: <String, dynamic>{
+          'used': 0,
+          'rate_limited': false,
+          'reset_at': now
+              .add(Duration(hours: entry.value.resetHours))
+              .toIso8601String(),
+        },
+    };
+    await _savePrefString('novaUsageStatsJson', jsonEncode(_usageStats));
+    if (!_disposed) notifyListeners();
+  }
+
+  static String formatResetCountdown(DateTime resetAt, DateTime now) {
+    final int secs = resetAt.difference(now).inSeconds.clamp(0, 99999999);
+    final int days = secs ~/ 86400;
+    final int hours = (secs % 86400) ~/ 3600;
+    final int mins = (secs % 3600) ~/ 60;
+    if (days > 0) return '$days hari $hours jam';
+    if (hours > 0) return '$hours jam $mins mnt';
+    return '${mins < 1 ? 1 : mins} mnt';
+  }
+
+  List<Map<String, dynamic>> get usageSnapshot {
+    _rollUsageWindows();
+    final DateTime now = DateTime.now().toUtc();
+    return quotaMeta.entries.map((entry) {
+      final meta = entry.value;
+      final Map<dynamic, dynamic> bucket =
+          (_usageStats[entry.key] as Map?) ?? const {};
+      final int used = (bucket['used'] as num?)?.toInt() ?? 0;
+      final bool limited = bucket['rate_limited'] == true;
+      final DateTime resetAt =
+          DateTime.tryParse((bucket['reset_at'] ?? '').toString()) ??
+          now.add(Duration(hours: meta.resetHours));
+      final double? lim = meta.limit;
+      final String usedDisplay = lim == null
+          ? '$used panggilan hari ini'
+          : '$used / ${lim.toInt()} ${meta.unit}';
+      final String remainingDisplay = lim == null
+          ? 'Tanpa batas (Gratis)'
+          : limited
+          ? 'Terkena batas 429'
+          : 'Sisa ${(lim.toInt() - used).clamp(0, lim.toInt())} ${meta.unit}';
+      final double ratio = lim == null || lim <= 0
+          ? 0.0
+          : (used / lim).clamp(0.0, 1.0);
+      final String resetEvery = meta.resetHours >= 24 * 30
+          ? 'Tiap 30 hari'
+          : 'Tiap ${meta.resetHours} jam';
+      return <String, dynamic>{
+        'key': entry.key,
+        'label': meta.label,
+        'used_display': usedDisplay,
+        'remaining_display': remainingDisplay,
+        'ratio': ratio,
+        'rate_limited': limited,
+        'reset_every': resetEvery,
+        'reset_in': formatResetCountdown(resetAt, now),
+        'note': meta.note,
+      };
+    }).toList();
   }
 
   void _loadCachedBriefing(SharedPreferences prefs) {
@@ -1611,11 +1769,22 @@ class NovaController extends ChangeNotifier {
           },
         );
         final String reply = extractAiReply(resp.data);
+        final String usedProv =
+            (resp.data is Map ? (resp.data['provider'] ?? '') : '')
+                .toString()
+                .toLowerCase();
         if (reply.isNotEmpty) {
+          recordUsage(
+            usedProv.contains('gemini') ? 'gemini_flash' : 'deepseek',
+          );
           await _completeVoiceReply(reply);
           return;
         }
-      } catch (_) {}
+      } catch (e) {
+        if ('$e'.contains('429')) {
+          recordUsage('gemini_flash', rateLimited: true);
+        }
+      }
     }
 
     await _completeVoiceReply(
