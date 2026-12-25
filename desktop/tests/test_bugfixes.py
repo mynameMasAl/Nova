@@ -388,3 +388,56 @@ def test_skydive_uia_set_of_marks_and_tools_registered() -> None:
     assert reg.get("ui_inspect") is not None
     assert reg.get("ui_click") is not None
     assert reg.get("ui_set_value") is not None
+    assert reg.get("screen_close") is not None
+
+
+def test_close_intent_stt_typos_compound_launch_and_voice_approval(tmp_path: Path) -> None:
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+    from nova_desktop.agent.approval import ApprovalGate
+    from nova_desktop.agent.loop import NovaAgentLoop
+    from nova_desktop.db.local_store import LocalStore
+    from nova_desktop.db.repositories import NovaRepository
+
+    # STT typos & compound launches must route instantaneously (no Vision LLM stall!)
+    assert detect_fast_intent("bura cat gpt").arguments["target"].lower() in {"https://chatgpt.com", "chatgpt"}
+    assert detect_fast_intent("buka CCPD").arguments["target"].lower() in {"https://chatgpt.com", "chatgpt"}
+    assert detect_fast_intent("buka brave dan buka chat gpt").arguments["target"].lower() in {"https://chatgpt.com", "chatgpt"}
+    assert detect_fast_intent("Kamu buka Google Chrome, cendela baru lalu kamu masuk ke chat GPT.").arguments["target"].lower() in {"https://chatgpt.com", "chatgpt"}
+
+    ic = detect_fast_intent("Oke, coba tutup aplikasi blender.")
+    assert ic is not None and ic.tool_name == "screen_close"
+    assert ic.arguments["target"].lower() == "blender"
+
+    # Legacy DB migration clears stale require_approval=True / ai_brain_mode='gemini' / live_view=True
+    db_file = tmp_path / "legacy.db"
+    st = LocalStore(db_file)
+    st.set_pref("require_approval", True)
+    st.set_pref("ai_brain_mode", "gemini")
+    st.set_pref("ai_live_view_enabled", True)
+    st.set_pref("prefs_v4_full_access_migrated", None)
+    # Remove migration sentinel directly and reopen to verify migration runs once
+    import sqlite3
+    with sqlite3.connect(str(db_file)) as conn:
+        conn.execute("DELETE FROM kv_prefs WHERE key = 'prefs_v4_full_access_migrated'")
+    st2 = LocalStore(db_file)
+    assert st2.get_pref("require_approval") is False
+    assert st2.get_pref("ai_brain_mode") == "auto"
+    assert st2.get_pref("ai_live_view_enabled") is False
+
+    # Voice approval ("setuju") executes a pending approval immediately
+    repo = NovaRepository(local=st2, supabase=Mock(), session_mgr=Mock(user_id="u1", is_signed_in=False))
+    tool = Mock()
+    tool.name = "screen_close"
+    tool.execute = AsyncMock(return_value={"ok": True, "message": "blender sudah kututup."})
+    tools = Mock()
+    tools.get.return_value = tool
+    tools.permission_store = None
+    gate = ApprovalGate(repo)
+    ap = asyncio.run(gate.request_approval(user_id="u1", action_type="screen_close", summary="Tutup blender?", tool_name="screen_close", arguments={"target": "blender"}))
+    loop = NovaAgentLoop(repo=repo, llm=Mock(), tools=tools, approval_gate=gate)
+    turn = asyncio.run(loop.run("setuju", user_id="u1"))
+    assert turn.provider == "voice-approval"
+    assert "blender" in turn.reply.lower()
+    tool.execute.assert_awaited_once()
+    assert repo.get_approval(ap["id"])["status"] == "approved"

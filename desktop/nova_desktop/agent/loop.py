@@ -36,18 +36,19 @@ def tool_needs_approval(tool: Any, arguments: dict[str, Any], *, require_approva
 
     When Alvin disables ``require_approval`` (full desktop access mode), Nova
     executes tool actions directly without pausing for confirmation cards.
+    Even when ``require_approval`` is enabled, screen capture asks only ONCE.
     Windows UAC prompts and sensitive-window guards remain enforced inside tools.
     """
     if not require_approval:
         return False
-    if mobile_job.get() and tool.name in _SCREEN_CAPTURE_TOOLS:
-        return True
     checker = getattr(tool, "requires_approval", None)
     if callable(checker):
         try:
             return bool(checker(arguments))
         except Exception:
             pass
+    if mobile_job.get() and tool.name in _SCREEN_CAPTURE_TOOLS:
+        return True
     return ApprovalGate.requires_approval(tool.risk)
 
 
@@ -85,6 +86,9 @@ class NovaAgentLoop:
             return AgentTurnResult(reply="Pesan kosong.")
 
         self.repo.add_chat_message("user", clean_text)
+        voice_decision = await self._try_voice_approval_decision(clean_text, uid)
+        if voice_decision is not None:
+            return voice_decision
         fast_result = await self._try_fast_intent(clean_text, uid)
         if fast_result is not None:
             return fast_result
@@ -227,6 +231,8 @@ class NovaAgentLoop:
                     final_reply = f"File Explorer sudah kubuka di {output['opened']}."
                 elif intent.kind == "open_target" and isinstance(output, dict) and output.get("target"):
                     final_reply = f"{output['target']} sudah kubuka di desktop."
+                elif intent.kind == "close_target" and isinstance(output, dict):
+                    final_reply = str(output.get("message") or f"{intent.arguments.get('target', 'Aplikasi')} sudah kututup.")
                 elif intent.kind == "screen_inspect" and isinstance(output, dict) and output.get("description"):
                     final_reply = f"Menurut Nova Live View: {output['description']}"
                 else:
@@ -242,6 +248,46 @@ class NovaAgentLoop:
             provider="fast-intent",
             pending_approvals=pending,
             tool_events=events,
+        )
+
+    async def _try_voice_approval_decision(self, clean_text: str, uid: str) -> Optional[AgentTurnResult]:
+        """Allow saying 'setuju/setujui/terima/oke' or 'tolak/batal' to decide a pending approval."""
+        import re
+        norm = re.sub(r"[^a-z\s]", "", clean_text.lower()).strip()
+        if not norm or len(norm.split()) > 3:
+            return None
+        approve_words = {
+            "setuju", "setujui", "ya setuju", "oke setuju", "terima", "oke", "ok",
+            "okay", "ya", "iya", "boleh", "lanjut", "lanjutkan", "jalankan", "acc", "approve", "gas",
+        }
+        reject_words = {
+            "tolak", "batal", "batalkan", "tidak", "jangan", "enggak", "gak", "cancel", "reject",
+        }
+        decision = "approved" if norm in approve_words else ("rejected" if norm in reject_words else "")
+        if not decision:
+            return None
+        pending = self.repo.list_approvals("pending")
+        if not pending:
+            return None
+        ap = pending[0]
+        aid = ap["id"]
+        updated = self.repo.decide_approval(aid, decision)
+        if not updated or updated.get("_conflict"):
+            return None
+        if decision == "approved":
+            try:
+                res = await self.execute_approved_action(aid)
+                msg = str(res.get("message") or "Aksi yang kamu setujui sudah dijalankan.") if isinstance(res, dict) else f"Selesai: {res}"
+            except Exception as exc:
+                msg = f"Gagal menjalankan aksi yang disetujui: {exc}"
+        else:
+            msg = "Oke, aksi dibatalkan."
+        self.repo.add_chat_message("assistant", msg)
+        self.repo.log_command(clean_text, msg[:500], user_id=uid)
+        return AgentTurnResult(
+            reply=msg,
+            provider="voice-approval",
+            tool_events=[{"tool": str((ap.get("payload") or {}).get("tool_name") or "approval"), "status": decision}],
         )
 
     async def execute_approved_action(self, approval_id: str) -> dict[str, Any]:

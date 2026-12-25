@@ -331,11 +331,17 @@ class ScreenTaskAgent:
                 if self.controller.dry_run:
                     return True
                 perms = self.controller.permissions
+                try:
+                    cur_title = get_foreground_window_title()
+                except Exception:
+                    cur_title = ""
+                if cur_title and SENSITIVE_WINDOW_RE.search(cur_title):
+                    return False
                 return (not self.state.stop_event.is_set() and not self.controller._guard()
-                        and get_foreground_window_title() == title and perms is not None
+                        and perms is not None
                         and perms.is_granted("screen_capture") and (show_only or perms.is_granted("input_control")))
             if not screen_available():
-                return _finish(False, "Layar atau izin berubah. Tugas dihentikan.")
+                return _finish(False, "Layar sensitif atau izin dicabut. Tugas dihentikan.")
             screen = self.controller.screen_size()
             prompt = build_action_prompt(
                 instruction=task,
@@ -351,9 +357,15 @@ class ScreenTaskAgent:
             try:
                 decision = asyncio.run(self.llm.propose_screen_action(png_bytes, prompt))
             except Exception as exc:
-                return _finish(False, f"Gagal meminta rencana aksi: {exc}")
+                decision = {"_error": True, "message": str(exc)}
+            # Fallback to fast UIA text reasoning via DeepSeek when Vision hits quota or fails!
+            if (not isinstance(decision, dict) or decision.get("_error")) and hasattr(self.llm, "propose_screen_action_from_text"):
+                try:
+                    decision = asyncio.run(self.llm.propose_screen_action_from_text(prompt))
+                except Exception as exc:
+                    return _finish(False, f"Gagal meminta rencana aksi: {exc}")
             if not screen_available():
-                return _finish(False, "Layar atau izin berubah. Tugas dihentikan.")
+                return _finish(False, "Layar sensitif atau izin dicabut. Tugas dihentikan.")
             if not isinstance(decision, dict):
                 return _finish(False, "Balasan rencana aksi tidak valid.")
             if decision.get("_error"):

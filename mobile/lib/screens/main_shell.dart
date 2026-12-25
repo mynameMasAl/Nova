@@ -170,14 +170,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 granted: ctrl.micGranted,
                 onGrant: ctrl.requestMicPermission,
               ),
-              NovaDivider(palette: p),
-              permRow(
-                iconKey: 'move',
-                title: 'Aksesibilitas (kontrol layar HP)',
-                subtitle: 'Baca elemen, tap/scroll & navigasi di semua aplikasi HP',
-                granted: ctrl.accessibilityGranted,
-                onGrant: ctrl.requestAccessibilityPermission,
-              ),
               const SizedBox(height: 16),
               NovaPrimaryPillButton(
                 label: firstRun ? 'Selesai' : 'Tutup',

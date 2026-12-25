@@ -59,12 +59,16 @@ class STTEngine:
         segments, info = model.transcribe(
             pcm16k,
             language=effective_lang,
-            initial_prompt="Nova, CapCut, WhatsApp, Visual Studio Code, Discord, Spotify, Chrome, Notepad, File Explorer, Figma, OBS.",
+            initial_prompt=(
+                "Nova, buka, tutup, setuju, setujui, terima, batal, Google Chrome, ChatGPT, "
+                "Blender, CapCut, WhatsApp, Visual Studio Code, Discord, Spotify, Notepad, "
+                "File Explorer, Figma, OBS, jendela baru, layar, klik."
+            ),
             without_timestamps=True,
             vad_filter=True,
             vad_parameters={"min_silence_duration_ms": 350, "threshold": 0.40},
             condition_on_previous_text=False,
-            beam_size=1,
+            beam_size=2,
         )
         text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
         detected = getattr(info, "language", None) or effective_lang

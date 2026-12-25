@@ -231,6 +231,26 @@ class LocalStore:
                     "insert or ignore into kv_prefs(key, value) values (?, ?)",
                     (k, json.dumps(v)),
                 )
+            # One-time migration for upgrading users whose existing DB kept older restrictive defaults.
+            migrated = conn.execute(
+                "select value from kv_prefs where key = 'prefs_v4_full_access_migrated'"
+            ).fetchone()
+            if not migrated:
+                for mk, mv in (
+                    ("require_approval", False),
+                    ("perm_microphone", True),
+                    ("perm_screen_capture", True),
+                    ("perm_input_control", True),
+                    ("ai_live_view_enabled", False),
+                    ("ai_brain_mode", "auto"),
+                    ("pill_auto_shrink", False),
+                    ("prefs_v4_full_access_migrated", True),
+                ):
+                    conn.execute(
+                        "insert into kv_prefs(key, value) values (?, ?) "
+                        "on conflict(key) do update set value = excluded.value",
+                        (mk, json.dumps(mv)),
+                    )
             count = conn.execute("select count(*) from modes").fetchone()[0]
             if count == 0:
                 for m in DEFAULT_MODES:

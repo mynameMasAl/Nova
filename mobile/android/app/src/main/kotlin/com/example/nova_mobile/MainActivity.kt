@@ -60,36 +60,6 @@ class MainActivity : FlutterActivity() {
                         requestMicAndNotifAccess()
                         result.success(hasMicPermission())
                     }
-                    "requestAccessibilityPermission" -> {
-                        openAccessibilitySettings()
-                        result.success(NovaAccessibilityService.instance != null)
-                    }
-                    "readScreenElements" -> {
-                        val svc = NovaAccessibilityService.instance
-                        result.success(svc?.readScreenElements() ?: emptyList<Map<String, Any>>())
-                    }
-                    "clickScreenText" -> {
-                        val label = call.arguments as? String ?: ""
-                        result.success(NovaAccessibilityService.instance?.clickByText(label) == true)
-                    }
-                    "globalAction" -> {
-                        val act = call.arguments as? String ?: ""
-                        result.success(NovaAccessibilityService.instance?.performNamedGlobal(act) == true)
-                    }
-                    "tapScreen" -> {
-                        val args = call.arguments as? Map<*, *>
-                        val x = (args?.get("x") as? Number)?.toFloat() ?: 0f
-                        val y = (args?.get("y") as? Number)?.toFloat() ?: 0f
-                        result.success(NovaAccessibilityService.instance?.tap(x, y) == true)
-                    }
-                    "swipeScreen" -> {
-                        val args = call.arguments as? Map<*, *>
-                        val x1 = (args?.get("x1") as? Number)?.toFloat() ?: 0f
-                        val y1 = (args?.get("y1") as? Number)?.toFloat() ?: 0f
-                        val x2 = (args?.get("x2") as? Number)?.toFloat() ?: 0f
-                        val y2 = (args?.get("y2") as? Number)?.toFloat() ?: 0f
-                        result.success(NovaAccessibilityService.instance?.swipe(x1, y1, x2, y2) == true)
-                    }
                     "launchPhoneApp" -> {
                         val query = call.arguments as? String ?: ""
                         result.success(launchInstalledApp(query))
@@ -150,8 +120,10 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun hasStoragePermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         } else {
@@ -174,15 +146,7 @@ class MainActivity : FlutterActivity() {
         "storage" to hasStoragePermission(),
         "mic" to hasMicPermission(),
         "notifications" to hasNotificationPermission(),
-        "accessibility" to (NovaAccessibilityService.instance != null),
     )
-
-    private fun openAccessibilitySettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        } catch (_: Exception) {
-        }
-    }
 
     private fun launchInstalledApp(query: String): Boolean {
         val clean = query.trim().lowercase()
@@ -225,20 +189,15 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun requestStorageAccess() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (Environment.isExternalStorageManager()) return
-            try {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    Uri.parse("package:$packageName"),
-                )
-                startActivity(intent)
-            } catch (_: Exception) {
-                try {
-                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                } catch (_: Exception) {
-                }
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            requestPermissions(
+                arrayOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_AUDIO,
+                ),
+                STORAGE_PERMISSION_REQUEST,
+            )
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             val perms = mutableListOf(Manifest.permission.READ_EXTERNAL_STORAGE)
             if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {

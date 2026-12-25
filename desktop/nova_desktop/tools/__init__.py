@@ -34,6 +34,7 @@ from .screen_tool import (
     ScreenListWindowsTool,
     ScreenMoveCursorTool,
     ScreenOpenTool,
+    ScreenCloseTool,
     ScreenScrollTool,
     ScreenTaskTool,
     ScreenTypeTool,
@@ -95,6 +96,7 @@ def build_default_registry(
     registry.register(ScreenListWindowsTool(controller=controller))
     registry.register(ScreenFocusWindowTool(controller=controller))
     registry.register(ScreenOpenTool(controller=controller))
+    registry.register(ScreenCloseTool(controller=controller))
     registry.register(UIInspectTool(controller=controller))
     registry.register(UIClickTool(controller=controller))
     registry.register(UISetValueTool(controller=controller))

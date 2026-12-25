@@ -923,7 +923,7 @@ class NovaCursorOverlay(QWidget):
         self.raise_()
         if not self._tick_timer.isActive():
             self._tick_timer.start()
-        self._hide_timer.start(max(2400, self._glide_ms + 2200))
+        self._hide_timer.start(max(3600, self._glide_ms + 3200))
         self.update()
 
     def pulse_click(self, px: int, py: int, button: str = "left") -> None:

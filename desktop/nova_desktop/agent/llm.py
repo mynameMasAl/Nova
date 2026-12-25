@@ -561,6 +561,21 @@ class LLMRouter:
             return parsed
         return {"action": "done", "message": "Gagal menyusun aksi layar dari Gemini.", "_error": True}
 
+    async def propose_screen_action_from_text(self, prompt: str) -> dict[str, Any]:
+        """Fallback Skydive planner using UIA element tree + fast text LLM (no Vision quota)."""
+        try:
+            resp = await self.chat_with_tools(
+                system_prompt="Balas HANYA satu objek JSON valid untuk aksi kontrol desktop berikutnya.",
+                messages=[{"role": "user", "content": prompt}],
+                tools_schema=[],
+            )
+            parsed = _parse_json_object(resp.text)
+            if parsed is not None:
+                return parsed
+        except Exception as exc:
+            logger.warning("propose_screen_action_from_text gagal: %s", exc)
+        return {"action": "done", "message": "Gagal menyusun aksi dari pohon UIA.", "_error": True}
+
     async def inspect_screen_image(self, png_bytes: bytes, question: str) -> str:
         """Analyze the screen with Gemini Vision (direct API key in 'gemini' mode, else ai-proxy first)."""
         brain_mode = (

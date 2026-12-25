@@ -709,6 +709,111 @@ def find_installed_app(query: str) -> Optional[tuple[str, str]]:
     return None
 
 
+_PROTECTED_PROCS = frozenset({
+    "explorer.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "lsass.exe",
+    "services.exe", "smss.exe", "svchost.exe", "dwm.exe", "system", "idle",
+})
+
+
+def close_app_windows(target: str) -> dict[str, Any]:
+    """Gracefully close Windows app windows matching ``target`` (never kills OS shell/self)."""
+    clean = " ".join(str(target or "").strip().split())
+    low = clean.lower()
+    if not low or len(low) < 2:
+        return {"ok": False, "message": "Nama aplikasi kosong."}
+    if not IS_WINDOWS:
+        return {"ok": False, "message": "Tutup aplikasi hanya tersedia di Windows."}
+
+    import os as _os
+    my_pid = _os.getpid()
+    alias_map = {
+        "chrome": ("chrome", "google chrome"),
+        "google chrome": ("chrome", "google chrome"),
+        "vscode": ("visual studio code", "code"),
+        "vs code": ("visual studio code", "code"),
+        "catatan": ("notepad",),
+        "kalkulator": ("calculator", "kalkulator"),
+        "wa": ("whatsapp",),
+        "chatgpt": ("chatgpt",),
+    }
+    terms = alias_map.get(low, (low,))
+    WM_CLOSE = 0x0010
+    closed_titles: list[str] = []
+
+    for win in list_open_windows(limit=40):
+        title = str(win.get("title") or "")
+        hwnd = int(win.get("hwnd") or 0)
+        pid = int(win.get("pid") or 0)
+        if not hwnd or pid == my_pid:
+            continue
+        t_low = title.lower()
+        # Never close Nova's own window or File Explorer taskbar shell inadvertently.
+        if "nova desktop" in t_low and "nova" not in low:
+            continue
+        if any(term in t_low for term in terms):
+            try:
+                ctypes.windll.user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+                closed_titles.append(title)
+            except Exception:
+                continue
+
+    if closed_titles:
+        return {
+            "ok": True,
+            "target": clean,
+            "closed_count": len(closed_titles),
+            "closed": closed_titles[:5],
+            "message": f"{clean} ({len(closed_titles)} jendela) sudah kututup.",
+        }
+
+    # Safe taskkill fallback for exact non-protected executable names (e.g., blender.exe, notepad.exe, chrome.exe).
+    exe_map = {
+        "blender": "blender.exe",
+        "notepad": "notepad.exe",
+        "catatan": "notepad.exe",
+        "chrome": "chrome.exe",
+        "google chrome": "chrome.exe",
+        "edge": "msedge.exe",
+        "microsoft edge": "msedge.exe",
+        "firefox": "firefox.exe",
+        "capcut": "CapCut.exe",
+        "discord": "Discord.exe",
+        "spotify": "Spotify.exe",
+        "whatsapp": "WhatsApp.exe",
+        "wa": "WhatsApp.exe",
+        "obs": "obs64.exe",
+        "figma": "Figma.exe",
+        "telegram": "Telegram.exe",
+        "steam": "steam.exe",
+        "calc": "CalculatorApp.exe",
+        "kalkulator": "CalculatorApp.exe",
+        "calculator": "CalculatorApp.exe",
+    }
+    exe = exe_map.get(low)
+    if not exe and re.fullmatch(r"[a-z0-9_.-]+\.exe", low):
+        exe = low
+    if exe and exe.lower() not in _PROTECTED_PROCS:
+        try:
+            proc = subprocess.run(
+                ["taskkill", "/IM", exe, "/T", "/F"],
+                capture_output=True,
+                text=True,
+                timeout=6,
+                creationflags=0x08000000,
+            )
+            if proc.returncode == 0:
+                return {
+                    "ok": True,
+                    "target": clean,
+                    "closed_count": 1,
+                    "closed": [exe],
+                    "message": f"{clean} sudah kututup.",
+                }
+        except Exception:
+            pass
+    return {"ok": False, "target": clean, "closed_count": 0, "message": f"Tidak menemukan jendela atau proses '{clean}' yang sedang berjalan."}
+
+
 def open_target(target: str) -> bool:
     """Open a URL, existing file/folder, alias, or ANY installed Windows app."""
     clean = target.strip().strip('"\'')
@@ -1083,6 +1188,22 @@ class DesktopController:
         self._set_label(f"Membuka {clean[:36]}")
         self._record("open", f"Membuka '{clean}'")
         return {"ok": True, "target": clean}
+
+    def close_app(self, target: str) -> dict[str, Any]:
+        err = self._guard(check_sensitive=False)
+        if err:
+            return {"ok": False, "message": err}
+        clean = str(target or "").strip()
+        if not clean:
+            return {"ok": False, "message": "Nama aplikasi kosong."}
+        if self.dry_run:
+            self._record("close_app", f"Menutup '{clean}'")
+            return {"ok": True, "target": clean, "closed_count": 1}
+        res = close_app_windows(clean)
+        if res.get("ok"):
+            self._set_label(f"Menutup {clean[:36]}")
+            self._record("close_app", f"Menutup '{clean}' ({res.get('closed_count', 0)} jendela)")
+        return res
 
     # -- annotations ("tunjukkan saja" overlay) ------------------------------
     def show_annotations(self, boxes: list[dict[str, Any]], label: str = "") -> dict[str, Any]:

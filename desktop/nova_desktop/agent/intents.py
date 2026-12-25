@@ -50,6 +50,25 @@ _VERB_OPEN_RE = re.compile(
     r"^(buka(?:kan|in)?|open|tampilkan|show|jalankan|jalanin|launch|start|nyalakan)\s+(.+)$",
     re.IGNORECASE,
 )
+_VERB_CLOSE_RE = re.compile(
+    r"^(?:tutup(?:kan|in)?|close|matikan|matin|keluar(?:kan)?\s+dari|keluarkan|hentikan|quit|exit|kill)\s+(.+)$",
+    re.IGNORECASE,
+)
+
+_STT_CORRECTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:bura|bukak|bukaa|buka\s+in)\b", re.IGNORECASE), "buka"),
+    (re.compile(r"\bcendela\b", re.IGNORECASE), "jendela"),
+    (re.compile(r"\b(?:ccpt|ccpd|cat\s*gpt|cet\s*gpt|chat\s*gbt|chat\s*g\s*pt|chagpt|cgpt)\b", re.IGNORECASE), "chatgpt"),
+    (re.compile(r"\b(?:gugel\s*krome?|google\s*krome?|gugle\s*chrome)\b", re.IGNORECASE), "google chrome"),
+    (re.compile(r"\b(?:whatapp|watsap|watsapp|wa\s+app)\b", re.IGNORECASE), "whatsapp"),
+)
+
+
+def _fix_stt_typos(text: str) -> str:
+    out = text
+    for rx, rep in _STT_CORRECTIONS:
+        out = rx.sub(rep, out)
+    return out
 
 _EXPLORER_NAMES = {
     "file explorer",
@@ -222,6 +241,7 @@ class FastIntent:
 
 def _normalize(text: str) -> str:
     clean = " ".join((text or "").strip().split()).strip('"\'“”')
+    clean = _fix_stt_typos(clean)
     for _ in range(3):
         updated = _PREFIX_RE.sub("", clean)
         updated = _SUFFIX_RE.sub("", updated)
@@ -320,12 +340,52 @@ def detect_fast_intent(text: str) -> Optional[FastIntent]:
             kind="screen_task",
         )
     if _CHAIN_RE.search(low):
+        # Fast direct launch for compound open commands ("buka brave dan buka chatgpt", "buka chrome dan chatgpt").
+        # Avoids sending simple app+URL launches through the slow multi-step Vision screen_task loop!
+        if re.search(r"\b(?:brave|chrome|google\s+chrome|browser|edge|firefox)\b", low) and "chatgpt" in low:
+            return FastIntent(
+                tool_name="screen_open",
+                arguments={"target": "https://chatgpt.com"},
+                reply="ChatGPT sudah kubuka di browser.",
+                kind="open_target",
+            )
+        if re.search(r"\b(?:brave|chrome|google\s+chrome|browser|edge|firefox)\b", low) and "youtube" in low:
+            return FastIntent(
+                tool_name="screen_open",
+                arguments={"target": "https://www.youtube.com"},
+                reply="YouTube sudah kubuka di browser.",
+                kind="open_target",
+            )
+        # Generic "buka <app> dan buka <site/app>" -> open first known site/app immediately if no typing/clicking asked.
+        if not re.search(r"\b(?:ketik|klik|tulis|cari|tekan|scroll|geser|pilih|hapus|simpan|masuk)\b", low):
+            parts = [p.strip() for p in re.split(r"\b(?:dan|lalu|kemudian|terus)\b", clean, flags=re.IGNORECASE) if p.strip()]
+            if len(parts) >= 2 and all(_VERB_OPEN_RE.match(_normalize(p)) for p in parts[:2]):
+                second = _normalize(_VERB_OPEN_RE.match(_normalize(parts[1])).group(2))  # type: ignore[union-attr]
+                s_low = second.lower()
+                if s_low in _SITE_ALIASES:
+                    return FastIntent(
+                        tool_name="screen_open",
+                        arguments={"target": _SITE_ALIASES[s_low]},
+                        reply=f"{second} sudah kubuka.",
+                        kind="open_target",
+                    )
         return FastIntent(
             tool_name="screen_task",
             arguments={"instruction": clean, "mode": "act", "max_steps": 15},
             approval_summary=f"Izinkan Nova mengerjakan tugas di layar dengan kursor + Live View: \"{clean[:130]}\"?",
             kind="screen_task",
         )
+
+    close_match = _VERB_CLOSE_RE.match(clean)
+    if close_match:
+        close_target = _strip_target_noise(_normalize(close_match.group(1)))
+        if close_target and close_target.lower() not in _NON_APP_WORDS:
+            return FastIntent(
+                tool_name="screen_close",
+                arguments={"target": close_target},
+                reply=f"{close_target} sudah kututup.",
+                kind="close_target",
+            )
 
     match = _VERB_OPEN_RE.match(clean)
     if not match:

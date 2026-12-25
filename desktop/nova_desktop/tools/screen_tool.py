@@ -38,6 +38,7 @@ __all__ = [
     "ScreenListWindowsTool",
     "ScreenFocusWindowTool",
     "ScreenOpenTool",
+    "ScreenCloseTool",
     "UIInspectTool",
     "UIClickTool",
     "UISetValueTool",
@@ -652,6 +653,14 @@ class UIClickTool(NovaTool):
         bg_only = bool(arguments.get("background_only", False))
         res = await asyncio.to_thread(ax_click, target)
         if res.get("ok") or bg_only or self.controller.dry_run:
+            fb = res.get("center_norm") or res.get("fallback_center_norm")
+            if isinstance(fb, list) and len(fb) == 2:
+                try:
+                    px, py = self.controller.normalize_to_px(fb[0], fb[1])
+                    self.controller._emit_glide(px, py, str(res.get("name") or target), 300)
+                    self.controller._emit_click(px, py, "left")
+                except Exception:
+                    pass
             return res
         fb = res.get("fallback_center_norm")
         if isinstance(fb, list) and len(fb) == 2:
@@ -696,3 +705,31 @@ class UISetValueTool(NovaTool):
         target = str(arguments.get("target") or "").strip()
         text = str(arguments.get("text") or "")
         return await asyncio.to_thread(ax_set_value, target, text)
+
+
+class ScreenCloseTool(NovaTool):
+    name = "screen_close"
+    description = (
+        "Menutup aplikasi atau jendela yang sedang berjalan di desktop (contoh: 'blender', 'chrome', "
+        "'notepad', 'capcut', 'whatsapp', 'discord', 'spotify'). Mengirim WM_CLOSE terlebih dahulu "
+        "dan menolak menutup proses sistem kritis Windows."
+    )
+    risk = ToolRisk.LIGHT_WRITE
+    parameters = {
+        "type": "object",
+        "properties": {"target": {"type": "string", "minLength": 1, "maxLength": 160}},
+        "required": ["target"],
+    }
+
+    def __init__(self, controller: DesktopController) -> None:
+        self.controller = controller
+
+    def requires_approval(self, arguments: dict[str, Any]) -> bool:
+        return False
+
+    def describe_action(self, arguments: dict[str, Any]) -> str:
+        return f"Tutup aplikasi '{arguments.get('target', '')}'?"
+
+    async def execute(self, arguments: dict[str, Any], *, user_id: str) -> dict[str, Any]:
+        target = str(arguments.get("target", "")).strip()
+        return await asyncio.to_thread(self.controller.close_app, target)
