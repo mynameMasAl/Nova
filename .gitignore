@@ -47,6 +47,7 @@ release/*.apk
 release/*.aab
 release/*.sha1
 release/*.zip
+release/nova-desktop-package/
 
 # Supabase CLI temporary files
 supabase/.temp/
