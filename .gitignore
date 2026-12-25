@@ -1,0 +1,58 @@
+# Python & virtual environments
+desktop/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.so
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local runtime state, encrypted tokens, logs, models, binaries
+desktop/.nova_data/
+*.log
+*.sqlite
+*.sqlite3
+*.db
+
+# Secrets & credentials (NEVER commit)
+.env
+.env.*
+!.env.example
+desktop/.env
+desktop/.env.*
+!desktop/.env.example
+*client_secret*.json
+*credentials*.json
+*token*.json
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+key.properties
+mobile/android/key.properties
+mobile/android/local.properties
+
+# Flutter / Android build artifacts
+mobile/build/
+mobile/.dart_tool/
+mobile/.flutter-plugins*
+mobile/.packages
+mobile/android/.gradle/
+mobile/android/app/build/
+mobile/ios/Pods/
+mobile/ios/.symlinks/
+release/*.apk
+release/*.aab
+release/*.sha1
+
+# Supabase CLI temporary files
+supabase/.temp/
+
+# Local conversation exports & OS noise
+Nova_Chat_Export.md
+*.local.md
+.DS_Store
+Thumbs.db
+desktop.ini

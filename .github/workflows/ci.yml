@@ -1,0 +1,59 @@
+name: Nova CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for common leaked secret patterns
+        run: |
+          if git grep -nE '(AQ\.[A-Za-z0-9_-]{20,}|\bsk-[A-Za-z0-9_-]{20,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bsb_secret_[A-Za-z0-9_-]{16,}|GOCSPX-[A-Za-z0-9_-]{16,}|BEGIN [A-Z ]*PRIVATE KEY)' -- ':!.github/workflows/ci.yml' ':!SECURITY_CHECKLIST.md'; then
+            echo "ERROR: Potential secret detected in tracked files!"
+            exit 1
+          fi
+          echo "No secret patterns detected."
+
+  desktop-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install desktop dependencies (headless)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run desktop pytest suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: pytest -q --disable-warnings --tb=short
+
+  mobile-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Install Flutter dependencies
+        run: flutter pub get
+      - name: Static analysis
+        run: flutter analyze --no-pub
+      - name: Run Flutter unit & widget tests
+        run: flutter test --no-pub
