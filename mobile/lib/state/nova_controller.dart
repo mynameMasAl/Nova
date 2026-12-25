@@ -286,8 +286,10 @@ class NovaController extends ChangeNotifier {
     if (_briefing.id == 'default') return true;
     final at = _briefingUpdatedAt;
     if (at == null) return true;
-    return DateTime.now().difference(at) > const Duration(minutes: 90);
+    return DateTime.now().difference(at) > const Duration(minutes: 15);
   }
+
+  int _voiceTurnSeq = 0;
 
   String get notificationPref => _notificationPref;
   String get voiceLanguagePref => _voiceLanguagePref;
@@ -1702,7 +1704,8 @@ class NovaController extends ChangeNotifier {
 
   /// Speaks [reply], then keeps the Nova Pill `Kartu jawaban` open until the
   /// user dismisses it or starts a new turn (no 6-10s auto-close).
-  Future<void> _completeVoiceReply(String reply) async {
+  Future<void> _completeVoiceReply(String reply, {int? seq}) async {
+    if (seq != null && seq != _voiceTurnSeq) return;
     _voiceReply = reply;
     _voiceListening = false;
     voiceLevel.value = 0;
@@ -1712,7 +1715,7 @@ class NovaController extends ChangeNotifier {
       notifyListeners();
     }
     await speakText(reply);
-    if (_disposed) return;
+    if (_disposed || (seq != null && seq != _voiceTurnSeq)) return;
     _pillAnswerTimer?.cancel();
     _pillAnswerSeconds = 0;
     _pillState = NovaPillVisualState.answer;
@@ -1722,6 +1725,9 @@ class NovaController extends ChangeNotifier {
   Future<void> processVoiceOrTextPrompt(String input) async {
     final clean = input.trim();
     if (clean.isEmpty) return;
+    // Interruption support: stop active TTS and invalidate any previous in-flight turn.
+    final int seq = ++_voiceTurnSeq;
+    unawaited(_speech.stop());
     _cancelPillTimers();
     _voiceTranscript = '“$clean”';
     _voiceListening = false;
@@ -1741,6 +1747,7 @@ class NovaController extends ChangeNotifier {
         saved
             ? 'Tugas "$taskTitle" sudah dicatat dan dikirim ke antrean desktop.'
             : 'Tugas "$taskTitle" dicatat sementara di aplikasi.',
+        seq: seq,
       );
       return;
     }
@@ -1800,7 +1807,7 @@ class NovaController extends ChangeNotifier {
           recordUsage(
             usedProv.contains('gemini') ? 'gemini_flash' : 'deepseek',
           );
-          await _completeVoiceReply(reply);
+          await _completeVoiceReply(reply, seq: seq);
           return;
         }
       } catch (e) {
@@ -1812,6 +1819,7 @@ class NovaController extends ChangeNotifier {
 
     await _completeVoiceReply(
       'Saya belum bisa menjangkau server AI Nova untuk "$clean". Periksa koneksi internet lalu coba lagi.',
+      seq: seq,
     );
   }
 

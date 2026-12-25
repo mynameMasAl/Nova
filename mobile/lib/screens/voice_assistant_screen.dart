@@ -453,19 +453,11 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
                             },
                           ),
                         const SizedBox(height: 10),
-                        if (!_anyLiveActive)
-                          NovaSecondaryPillButton(
-                            palette: p,
-                            label: 'Live Gratis (Tanpa Kuota)',
-                            iconKey: 'mic_orb',
-                            onTap: () => _startFreeLive(),
-                          ),
-                        if (!_anyLiveActive) const SizedBox(height: 10),
                         NovaSecondaryPillButton(
                           palette: p,
                           label: !_anyLiveActive
-                              ? 'Percakapan Live (Auto Gratis)'
-                              : 'Akhiri Live',
+                              ? 'Live View'
+                              : 'Akhiri Live View',
                           iconKey: !_anyLiveActive ? 'mic_orb' : 'stop_voice',
                           onTap: _toggleLive,
                         ),

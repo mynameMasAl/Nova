@@ -40,6 +40,7 @@ class VoiceAgentCoordinator(QObject):
         self.screen_state = screen_state
         self._state = "idle"
         self._continuous_listening = False
+        self._turn_seq = 0
         self._lock = threading.Lock()
         self._cancel_token = threading.Event()
 
@@ -114,8 +115,11 @@ class VoiceAgentCoordinator(QObject):
                 return
 
             if self._state in ("thinking", "speaking"):
-                self.emergency_stop()
-                return
+                # Interruption support: stop speaking immediately and pivot straight into listening!
+                self._turn_seq += 1
+                self.player.stop()
+                self._cancel_token.clear()
+                self.screen_state.reset()
 
             if not bool(self.svc.repo.local.get_pref("perm_microphone", True)):
                 self._set_state("error", "Izin mikrofon dicabut di Pengaturan → Keamanan.")
@@ -166,14 +170,17 @@ class VoiceAgentCoordinator(QObject):
         self._set_state("idle", "Dihentikan.")
 
     def submit_text_command(self, text: str) -> None:
-        """Process a typed text command asynchronously and optionally speak reply."""
+        """Process a typed text command asynchronously — interrupts any active turn immediately."""
         clean = text.strip()
-        if not clean or self.screen_state.live_lock.locked():
+        if not clean:
             return
+        self._turn_seq += 1
+        turn_id = self._turn_seq
+        self.player.stop()
         self._cancel_token.clear()
         self.screen_state.reset()
         threading.Thread(
-            target=self._run_text_pipeline, args=(clean,), daemon=True
+            target=self._run_text_pipeline, args=(clean, turn_id), daemon=True
         ).start()
 
     def decide_approval(self, approval_id: str, decision: str) -> None:
@@ -241,6 +248,9 @@ class VoiceAgentCoordinator(QObject):
         self._process_audio_pipeline(wav_bytes)
 
     def _process_audio_pipeline(self, wav_bytes: bytes) -> None:
+        self._turn_seq += 1
+        turn_id = self._turn_seq
+        self.player.stop()
         self._set_state("thinking", "Mengenali ucapan...")
         # Instant cached ack (<0.3s) unless silent mode
         active_mode = self.svc.repo.get_active_mode()
@@ -261,8 +271,7 @@ class VoiceAgentCoordinator(QObject):
                 self._resume_continuous_mic()
             return
 
-        if self._cancel_token.is_set():
-            self._set_state("idle", "")
+        if self._cancel_token.is_set() or turn_id != self._turn_seq:
             return
 
         text = stt_res.get("text", "").strip()
@@ -275,13 +284,18 @@ class VoiceAgentCoordinator(QObject):
                 self._maybe_speak("Maaf, suaranya belum terdengar jelas.")
             return
 
-        self._run_text_pipeline(text)
+        self._run_text_pipeline(text, turn_id)
 
-    def _run_text_pipeline(self, text: str) -> None:
+    def _run_text_pipeline(self, text: str, turn_id: Optional[int] = None) -> None:
+        if turn_id is None:
+            self._turn_seq += 1
+            turn_id = self._turn_seq
         self._set_state("thinking", text)
         try:
             turn = asyncio.run(self.svc.agent_loop.run(text))
         except Exception as exc:
+            if turn_id != self._turn_seq:
+                return
             logger.exception("Agent loop error: %s", exc)
             self._set_state("error", f"Gagal memproses: {exc}")
             self.data_updated.emit()
@@ -289,8 +303,8 @@ class VoiceAgentCoordinator(QObject):
                 self._resume_continuous_mic()
             return
 
-        if self._cancel_token.is_set():
-            self._set_state("idle", "")
+        # Stale interrupted turn: discard silently so the new command owns Nova cleanly!
+        if self._cancel_token.is_set() or turn_id != self._turn_seq:
             self.data_updated.emit()
             return
 
@@ -306,6 +320,8 @@ class VoiceAgentCoordinator(QObject):
 
         self.answer_ready.emit(turn.reply)
         self._maybe_speak(turn.reply)
+        if turn_id != self._turn_seq:
+            return
         if self._continuous_listening:
             self._resume_continuous_mic()
         elif self._state != "error":

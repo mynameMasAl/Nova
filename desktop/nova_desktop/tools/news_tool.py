@@ -21,8 +21,8 @@ RSS_SOURCES: list[tuple[str, str, str]] = [
     ("Google News Indonesia", GOOGLE_NEWS_ID_RSS, "umum"),
     ("Google News Teknologi", GOOGLE_NEWS_TECH_RSS, "teknologi"),
     ("Tempo", "https://rss.tempo.co/nasional", "umum"),
-    ("CNN Indonesia", "https://www.cnnindonesia.com/rss/nasional", "umum"),
-    ("BBC Indonesia", "https://feeds.bbci.co.uk/indonesian/rss.xml", "umum"),
+    ("CNN Indonesia", "https://www.cnnindonesia.com/nasional/rss", "umum"),
+    ("BBC Indonesia", "https://feeds.bbci.co.uk/indonesia/rss.xml", "umum"),
     ("Antara News", "https://www.antaranews.com/rss/terkini.xml", "umum"),
 ]
 

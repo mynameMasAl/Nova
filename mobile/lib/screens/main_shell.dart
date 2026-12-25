@@ -118,70 +118,75 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                       ),
                     )
                   else
-                    NovaSecondaryPillButton(
-                      palette: p,
-                      label: 'Izinkan',
-                      height: 34,
-                      onTap: onGrant,
+                    SizedBox(
+                      width: 96,
+                      child: NovaSecondaryPillButton(
+                        palette: p,
+                        label: 'Izinkan',
+                        height: 36,
+                        onTap: onGrant,
+                      ),
                     ),
                 ],
               ),
             );
           }
 
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Izin & Nova Pill Sistem',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  color: p.textPrimary,
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Izin & Nova Pill Sistem',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: p.textPrimary,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Aktifkan izin berikut agar Nova Pill bisa melayang di atas aplikasi lain dan menyimpan berkas dengan lancar.',
-                style: TextStyle(fontSize: 13, color: p.textSecondary),
-              ),
-              const SizedBox(height: 12),
-              permRow(
-                iconKey: 'eye',
-                title: 'Tampil di atas aplikasi lain',
-                subtitle: 'Wajib agar Nova Pill melayang saat aplikasi ditutup',
-                granted: ctrl.overlayGranted,
-                onGrant: ctrl.requestOverlayPermission,
-              ),
-              NovaDivider(palette: p),
-              permRow(
-                iconKey: 'shield',
-                title: 'Akses penyimpanan',
-                subtitle: 'Baca & simpan file, unduhan, dan cache audio',
-                granted: ctrl.storageGranted,
-                onGrant: ctrl.requestStoragePermission,
-              ),
-              NovaDivider(palette: p),
-              permRow(
-                iconKey: 'mic_small',
-                title: 'Mikrofon & notifikasi',
-                subtitle: 'Perintah suara dan indikator Nova Pill aktif',
-                granted: ctrl.micGranted,
-                onGrant: ctrl.requestMicPermission,
-              ),
-              const SizedBox(height: 16),
-              NovaPrimaryPillButton(
-                label: firstRun ? 'Selesai' : 'Tutup',
-                onTap: () async {
-                  if (firstRun) {
-                    final prefs = await SharedPreferences.getInstance();
-                    await prefs.setBool('novaPermPromptDismissed', true);
-                  }
-                  if (ctx.mounted) Navigator.pop(ctx);
-                },
-              ),
-            ],
+                const SizedBox(height: 4),
+                Text(
+                  'Aktifkan izin berikut agar Nova Pill bisa melayang di atas aplikasi lain dan menyimpan berkas dengan lancar.',
+                  style: TextStyle(fontSize: 13, color: p.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                permRow(
+                  iconKey: 'eye',
+                  title: 'Tampil di atas aplikasi lain',
+                  subtitle: 'Wajib agar Nova Pill melayang saat keluar aplikasi',
+                  granted: ctrl.overlayGranted,
+                  onGrant: ctrl.requestOverlayPermission,
+                ),
+                NovaDivider(palette: p),
+                permRow(
+                  iconKey: 'shield',
+                  title: 'Akses penyimpanan',
+                  subtitle: 'Baca & simpan file, unduhan, dan cache audio',
+                  granted: ctrl.storageGranted,
+                  onGrant: ctrl.requestStoragePermission,
+                ),
+                NovaDivider(palette: p),
+                permRow(
+                  iconKey: 'mic_small',
+                  title: 'Mikrofon & notifikasi',
+                  subtitle: 'Perintah suara dan indikator Nova Pill aktif',
+                  granted: ctrl.micGranted,
+                  onGrant: ctrl.requestMicPermission,
+                ),
+                const SizedBox(height: 16),
+                NovaPrimaryPillButton(
+                  label: firstRun ? 'Selesai' : 'Tutup',
+                  onTap: () async {
+                    if (firstRun) {
+                      final prefs = await SharedPreferences.getInstance();
+                      await prefs.setBool('novaPermPromptDismissed', true);
+                    }
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                ),
+              ],
+            ),
           );
         },
       ),
@@ -597,18 +602,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       builder: (context, _) {
         final NovaController ctrl = widget.controller;
         final NovaPalette p = ctrl.palette;
-        final pendingProp = ctrl.proposals.firstWhere(
-          (e) => e.isProposal,
-          orElse: () => const NovaAttentionItem(
-            id: '',
-            title: 'Pindahkan 8 berkas dari Unduhan ke folder Kuliah?',
-            subtitle: '',
-            origin: 'Nova',
-            iconKey: 'folder',
-            sourceTable: 'none',
-            isProposal: false,
-          ),
-        );
 
         return Scaffold(
           backgroundColor: p.background,
@@ -751,44 +744,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                   ),
                 ),
 
-                // Interactive Draggable Floating Nova Pill Overlay (always visible when enabled)
-                if (ctrl.pillEnabled)
-                  NovaFloatingPillOverlay(
-                    sizePreset: ctrl.pillSize,
-                    autoShrink: ctrl.pillAutoShrink,
-                    state: ctrl.pillState,
-                    approvalQuestion: pendingProp.title,
-                    answerText: ctrl.pillAnswerText,
-                    answerSeconds: ctrl.pillAnswerSeconds,
-                    voiceLevel: ctrl.voiceLevel,
-                    onMicTap: () {
-                      if (ctrl.pillState == NovaPillVisualState.listening ||
-                          ctrl.voiceListening) {
-                        ctrl.stopListening();
-                      } else {
-                        ctrl.listenViaAndroidSpeech();
-                      }
-                    },
-                    onStopTap: ctrl.stopListening,
-                    onApprove: () {
-                      if (pendingProp.id.isNotEmpty) {
-                        ctrl.decideProposal(pendingProp, true);
-                      } else {
-                        ctrl.setPillState(NovaPillVisualState.idle);
-                      }
-                    },
-                    onReject: () {
-                      if (pendingProp.id.isNotEmpty) {
-                        ctrl.decideProposal(pendingProp, false);
-                      } else {
-                        ctrl.setPillState(NovaPillVisualState.idle);
-                      }
-                    },
-                    onAutoShrinkTriggered: () =>
-                        ctrl.setPillState(NovaPillVisualState.compactDot),
-                    onExpandFromDot: () =>
-                        ctrl.setPillState(NovaPillVisualState.idle),
-                  ),
+                // In-app floating pill removed per user request: Nova Pill ONLY floats
+                // outside the app (via native Android NovaPillOverlayService on background).
               ],
             ),
           ),

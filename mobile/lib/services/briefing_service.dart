@@ -208,8 +208,8 @@ class BriefingService {
             'ai-proxy',
             body: {
               'action': 'chat',
-              'model': 'gemini-2.5-flash',
-              'preferred_provider': 'gemini',
+              'model': 'deepseek-chat',
+              'preferred_provider': 'deepseek',
               'system_prompt':
                   'Kamu adalah Nova, asisten pribadi $userDisplayName di Indonesia. '
                   'Susun "Briefing Harian" dalam Bahasa Indonesia yang singkat dan segar: '
