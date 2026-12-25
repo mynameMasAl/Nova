@@ -11,6 +11,7 @@ the emergency-stop event stop it immediately.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
@@ -23,6 +24,15 @@ from .desktop_controller import (
     capture_primary_screen_png,
     get_foreground_window_title,
     is_uac_prompt_active,
+    open_target,
+)
+from .uia_agent import (
+    ax_click,
+    ax_set_value,
+    format_elements_for_prompt,
+    get_last_input_tick,
+    observe_ui_tree,
+    render_set_of_marks_png,
 )
 
 ALLOWED_ACTIONS = (
@@ -30,6 +40,9 @@ ALLOWED_ACTIONS = (
     "click",
     "double_click",
     "right_click",
+    "ax_click",
+    "ax_set_value",
+    "launch",
     "drag",
     "scroll",
     "type",
@@ -40,6 +53,7 @@ ALLOWED_ACTIONS = (
     "ask_user",
 )
 SHOW_ONLY_ACTIONS = {"move", "annotate", "wait", "done", "ask_user"}
+BACKGROUND_ACTIONS = {"ax_click", "ax_set_value", "launch", "wait", "done", "ask_user", "annotate"}
 
 
 @dataclass
@@ -87,24 +101,37 @@ def build_action_prompt(
     screen_size: tuple[int, int],
     step_no: int,
     max_steps: int,
+    ui_elements_text: str = "",
+    background_mode: bool = False,
 ) -> str:
     hist = "\n".join(history[-8:]) if history else "(belum ada)"
     mode_line = (
         "MODE: TUNJUKKAN SAJA (mode 'show'). Gunakan action 'annotate' untuk melingkari elemen yang dimaksud "
         "lalu selesai. JANGAN klik, ketik, drag, atau hotkey."
         if show_only
-        else "MODE: KERJAKAN (mode 'act'). Lakukan langkah berikutnya untuk menyelesaikan tugas."
+        else (
+            "MODE: BACKGROUND UIA (tidak menggeser kursor fisik). Utamakan ax_click, ax_set_value, atau launch."
+            if background_mode
+            else "MODE: KERJAKAN (drive + background UIA). Utamakan ax_click/ax_set_value bila elemen UIA tersedia, lalu klik/ketik fisik bila perlu."
+        )
     )
-    return f"""Kamu adalah Nova, agen kontrol desktop visual (closed-loop) yang melihat gambar layar terbaru.
+    elems_block = ui_elements_text or "(tidak ada kontrol UIA terdeteksi)"
+    return f"""Kamu adalah Nova, agen kontrol desktop visual (Skydive closed-loop + Set-of-Marks UIA) yang melihat layar terbaru.
 TUGAS ALVIN: {instruction}
 {mode_line}
 Langkah {step_no} dari maksimal {max_steps}.
 Resolusi layar: {screen_size[0]}x{screen_size[1]}; posisi kursor Nova: ({cursor[0]}, {cursor[1]}).
 
+Elemen interaktif UI Automation terindeks (cocok dengan nomor tag biru di gambar):
+{elems_block}
+
 Riwayat langkah:
 {hist}
 
 Aksi yang diizinkan (pilih SATU):
+- ax_click: klik latar belakang via UIA memakai element_id (nomor tag) atau target (nama tombol) — tanpa menggeser kursor!
+- ax_set_value: isi teks ke input UIA non-password memakai element_id/target dan text
+- launch: buka aplikasi/URL langsung (target), misal "notepad", "capcut", "https://youtube.com"
 - move: arahkan kursor ke x,y
 - click / double_click / right_click: klik kiri / klik dua kali / klik kanan di x,y
 - drag: tekan di from_x,from_y lalu lepas di to_x,to_y
@@ -117,7 +144,7 @@ Aksi yang diizinkan (pilih SATU):
 - ask_user: butuh info/izin tambahan dari Alvin; isi message
 
 Balas HANYA satu objek JSON valid tanpa teks lain. Field yang tersedia:
-action, x, y, from_x, from_y, to_x, to_y, direction, amount, text, keys, seconds, box_2d, boxes, label, message, thought.
+action, element_id, target, x, y, from_x, from_y, to_x, to_y, direction, amount, text, keys, seconds, box_2d, boxes, label, message, thought.
 Aturan penting:
 1. Koordinat 0..1000 relatif terhadap gambar layar ini (0,0 kiri atas; 1000,1000 kanan bawah).
 2. Periksa hasil langkah sebelumnya pada gambar terbaru; bila meleset, koreksi lintasan (closed-loop).
@@ -198,7 +225,14 @@ class ScreenTaskAgent:
         return "cleared"
 
     # -- main loop ----------------------------------------------------------
-    def run(self, instruction: str, *, show_only: bool = False) -> dict[str, Any]:
+    def run(
+        self,
+        instruction: str,
+        *,
+        show_only: bool = False,
+        background_mode: bool = False,
+        yield_on_user_input: bool = False,
+    ) -> dict[str, Any]:
         task = " ".join(str(instruction or "").split())
         steps: list[ScreenStep] = []
         history: list[str] = []
@@ -231,6 +265,7 @@ class ScreenTaskAgent:
                 "blocked": bool(blocked),
                 "uac_waiting": bool(uac_waiting),
                 "show_only": bool(show_only),
+                "background_mode": bool(background_mode),
             }
 
         try:
@@ -240,10 +275,21 @@ class ScreenTaskAgent:
         self._status("control", f"Tugas layar: {task[:70]}")
         self._label(f"Mengerjakan tugas layar: {task[:50]}")
         last_message = ""
+        last_frame_hash = ""
+        last_input_tick = get_last_input_tick() if (yield_on_user_input and not self.controller.dry_run) else 0
+        nova_injected_tick = last_input_tick
 
         for idx in range(1, self.max_steps + 1):
             if self.state.stop_event.is_set():
                 return _finish(False, "Tugas layar dihentikan (berhenti darurat).", stopped=True)
+            if yield_on_user_input and not self.controller.dry_run and idx > 1:
+                cur_tick = get_last_input_tick()
+                if cur_tick and nova_injected_tick and cur_tick != nova_injected_tick:
+                    return _finish(
+                        False,
+                        "Pengguna menggerakkan mouse/keyboard — Nova menyerahkan kendali (input yield).",
+                        stopped=True,
+                    )
             if self._uac_active():
                 outcome = self._wait_for_uac()
                 if outcome == "stopped":
@@ -267,9 +313,19 @@ class ScreenTaskAgent:
                         blocked=True,
                     )
             try:
-                png_bytes = capture_primary_screen_png(max_width=self.capture_max_width)
+                raw_png_bytes = capture_primary_screen_png(max_width=self.capture_max_width)
             except Exception as exc:
                 return _finish(False, f"Gagal menangkap layar: {exc}")
+            frame_hash = hashlib.md5(raw_png_bytes).hexdigest()
+            frame_unchanged = bool(last_frame_hash and frame_hash == last_frame_hash)
+            last_frame_hash = frame_hash
+
+            ui_elements = [] if self.controller.dry_run else observe_ui_tree(max_nodes=140, max_elements=24)
+            png_bytes = render_set_of_marks_png(raw_png_bytes, ui_elements) if ui_elements else raw_png_bytes
+            ui_elements_text = format_elements_for_prompt(ui_elements)
+            if frame_unchanged:
+                history.append("(catatan: layar belum berubah sejak langkah sebelumnya)")
+
             cursor = self.controller.cursor_pos()
             def screen_available():
                 if self.controller.dry_run:
@@ -289,6 +345,8 @@ class ScreenTaskAgent:
                 screen_size=screen,
                 step_no=idx,
                 max_steps=self.max_steps,
+                ui_elements_text=ui_elements_text,
+                background_mode=background_mode,
             )
             try:
                 decision = asyncio.run(self.llm.propose_screen_action(png_bytes, prompt))
@@ -339,7 +397,17 @@ class ScreenTaskAgent:
                         pass
                 continue
 
+            if background_mode and action not in BACKGROUND_ACTIONS:
+                step.ok = False
+                step.detail = f"Diabaikan (mode background): {label}"
+                history.append(
+                    f"{idx}. Mode background: aksi '{action}' tidak dijalankan. Gunakan ax_click, ax_set_value, atau launch."
+                )
+                continue
+
             ok, detail = self._execute_action(action, decision, label)
+            if yield_on_user_input and not self.controller.dry_run:
+                nova_injected_tick = get_last_input_tick()
             step.ok = ok
             step.detail = str(detail or label)[:120]
             if self.on_step is not None:
@@ -383,6 +451,22 @@ class ScreenTaskAgent:
     def _execute_action(self, action: str, d: dict[str, Any], label: str) -> tuple[bool, str]:
         c = self.controller
         try:
+            if action == "ax_click":
+                target = d.get("element_id") or d.get("target") or label
+                res = ax_click(target)
+                if not res.get("ok") and res.get("fallback_center_norm") and not c.dry_run:
+                    fx, fy = res["fallback_center_norm"]
+                    c_res = c.click_at_norm(fx, fy, label=str(res.get("name") or label))
+                    return bool(c_res.get("ok")), str(c_res.get("message") or f"klik fallback di {fx},{fy}")
+                return bool(res.get("ok")), str(res.get("message") or f"ax_click {res.get('name')}")
+            if action == "ax_set_value":
+                target = d.get("element_id") or d.get("target") or label
+                res = ax_set_value(target, str(d.get("text") or ""))
+                return bool(res.get("ok")), str(res.get("message") or f"ax_set_value {res.get('name')}")
+            if action == "launch":
+                tgt = str(d.get("target") or label).strip()
+                ok = True if c.dry_run else open_target(tgt)
+                return bool(ok), f"buka {tgt}" if ok else f"gagal membuka {tgt}"
             if action == "move":
                 res = c.move_to_norm(_clamp_norm(d.get("x")), _clamp_norm(d.get("y")), label=label)
                 return bool(res.get("ok")), str(res.get("message") or f"kursor ke {res.get('cursor')}")

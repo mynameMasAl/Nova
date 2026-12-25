@@ -18,6 +18,7 @@ from ..system.desktop_controller import (
 )
 from ..system.permissions import PermissionStore
 from ..system.screen_agent import ScreenTaskAgent
+from ..system.uia_agent import ax_click, ax_set_value, observe_ui_tree
 from ..system.window_labels import window_labels
 from .base import NovaTool
 
@@ -37,6 +38,9 @@ __all__ = [
     "ScreenListWindowsTool",
     "ScreenFocusWindowTool",
     "ScreenOpenTool",
+    "UIInspectTool",
+    "UIClickTool",
+    "UISetValueTool",
 ]
 
 
@@ -187,7 +191,7 @@ class ScreenTaskTool(NovaTool):
         "type": "object",
         "properties": {
             "instruction": {"type": "string", "minLength": 3, "maxLength": 600},
-            "mode": {"type": "string", "enum": ["act", "show"], "default": "act"},
+            "mode": {"type": "string", "enum": ["act", "drive", "background", "show"], "default": "act"},
             "max_steps": {"type": "integer", "minimum": 1, "maximum": 25, "default": 15},
         },
         "required": ["instruction"],
@@ -224,6 +228,7 @@ class ScreenTaskTool(NovaTool):
         if self.state.stop_event.is_set():
             return {"ok": False, "stopped": True, "message": "Kontrol Layar dihentikan oleh tombol berhenti darurat."}
         show_only = str(arguments.get("mode") or "act").lower() == "show"
+        background_only = str(arguments.get("mode") or "act").lower() == "background"
         perms = self._perms()
         if perms is not None:
             if not perms.is_granted("screen_capture"):
@@ -264,7 +269,12 @@ class ScreenTaskTool(NovaTool):
         if not self.state.live_lock.acquire(blocking=False):
             return {"ok":False,"message":"Sesi Live lain masih aktif."}
         try:
-            return await asyncio.to_thread(agent.run, instruction, show_only=show_only)
+            return await asyncio.to_thread(
+                agent.run,
+                instruction,
+                show_only=show_only,
+                background_mode=background_only,
+            )
         finally:
             self.state.live_lock.release()
 
@@ -573,3 +583,116 @@ class ScreenOpenTool(NovaTool):
     async def execute(self, arguments: dict[str, Any], *, user_id: str) -> dict[str, Any]:
         target = str(arguments.get("target", "")).strip()
         return await asyncio.to_thread(self.controller.open_item, target)
+
+
+class UIInspectTool(NovaTool):
+    name = "ui_inspect"
+    description = (
+        "Inspeksi pohon elemen interaktif Windows UI Automation pada jendela aktif (~30 ms, gratis tanpa Vision). "
+        "Mengembalikan ID elemen, nama, peran (button/link/tab/menu/input), dan koordinat ternormalisasi. "
+        "Field kata sandi dan elemen offscreen selalu dilewati."
+    )
+    risk = ToolRisk.READ
+    parameters = {
+        "type": "object",
+        "properties": {"max_elements": {"type": "integer", "minimum": 5, "maximum": 50, "default": 28}},
+    }
+
+    def __init__(self, controller: Optional[DesktopController] = None) -> None:
+        self.controller = controller
+
+    async def execute(self, arguments: dict[str, Any], *, user_id: str) -> dict[str, Any]:
+        denied = _screen_denied(self.controller)
+        if denied is not None:
+            return denied
+        title = self.controller.foreground_title() if self.controller is not None else get_foreground_window_title()
+        if SENSITIVE_WINDOW_RE.search(title):
+            return {"ok": False, "blocked": True, "message": f"Jendela sensitif terdeteksi ('{title}')."}
+        max_el = max(5, min(50, int(arguments.get("max_elements") or 28)))
+        elems = await asyncio.to_thread(observe_ui_tree, max_nodes=160, max_elements=max_el)
+        return {
+            "ok": True,
+            "window_title": title,
+            "count": len(elems),
+            "elements": [e.to_dict() for e in elems],
+        }
+
+
+class UIClickTool(NovaTool):
+    name = "ui_click"
+    description = (
+        "Skydive dual-mode click: klik tombol/menu/tab/link berdasarkan nama atau element_id dari ui_inspect. "
+        "Mencoba mode background UIA (Invoke/Select/Toggle tanpa menggeser kursor fisik) terlebih dahulu, "
+        "lalu otomatis fallback ke klik koordinat presisi (Drive mode) bila kontrol tidak mendukung InvokePattern."
+    )
+    risk = ToolRisk.LIGHT_WRITE
+    parameters = {
+        "type": "object",
+        "properties": {
+            "target": {"type": "string", "minLength": 1, "maxLength": 120},
+            "background_only": {"type": "boolean", "default": False},
+        },
+        "required": ["target"],
+    }
+
+    def __init__(self, controller: DesktopController) -> None:
+        self.controller = controller
+
+    async def execute(self, arguments: dict[str, Any], *, user_id: str) -> dict[str, Any]:
+        denied = _input_denied(self.controller)
+        if denied is not None:
+            return denied
+        if not self.controller.dry_run:
+            title = get_foreground_window_title()
+            if SENSITIVE_WINDOW_RE.search(title):
+                return {"ok": False, "blocked": True, "message": f"Jendela sensitif terdeteksi ('{title}')."}
+            if is_uac_prompt_active():
+                return {"ok": False, "blocked": True, "uac_waiting": True, "message": "Prompt UAC Windows aktif."}
+        target = str(arguments.get("target") or "").strip()
+        bg_only = bool(arguments.get("background_only", False))
+        res = await asyncio.to_thread(ax_click, target)
+        if res.get("ok") or bg_only or self.controller.dry_run:
+            return res
+        fb = res.get("fallback_center_norm")
+        if isinstance(fb, list) and len(fb) == 2:
+            drive_res = await asyncio.to_thread(
+                self.controller.click_at_norm,
+                fb[0],
+                fb[1],
+                label=str(res.get("name") or target),
+            )
+            drive_res["mode"] = "drive_fallback"
+            return drive_res
+        return res
+
+
+class UISetValueTool(NovaTool):
+    name = "ui_set_value"
+    description = (
+        "Mengisi kolom teks non-password berdasarkan nama atau element_id memakai Windows UI Automation "
+        "ValuePattern (mode background tanpa menggeser kursor)."
+    )
+    risk = ToolRisk.LIGHT_WRITE
+    parameters = {
+        "type": "object",
+        "properties": {
+            "target": {"type": "string", "minLength": 1, "maxLength": 120},
+            "text": {"type": "string", "maxLength": 2000},
+        },
+        "required": ["target", "text"],
+    }
+
+    def __init__(self, controller: DesktopController) -> None:
+        self.controller = controller
+
+    async def execute(self, arguments: dict[str, Any], *, user_id: str) -> dict[str, Any]:
+        denied = _input_denied(self.controller)
+        if denied is not None:
+            return denied
+        if not self.controller.dry_run:
+            title = get_foreground_window_title()
+            if SENSITIVE_WINDOW_RE.search(title):
+                return {"ok": False, "blocked": True, "message": f"Jendela sensitif terdeteksi ('{title}')."}
+        target = str(arguments.get("target") or "").strip()
+        text = str(arguments.get("text") or "")
+        return await asyncio.to_thread(ax_set_value, target, text)

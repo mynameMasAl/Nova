@@ -60,6 +60,40 @@ class MainActivity : FlutterActivity() {
                         requestMicAndNotifAccess()
                         result.success(hasMicPermission())
                     }
+                    "requestAccessibilityPermission" -> {
+                        openAccessibilitySettings()
+                        result.success(NovaAccessibilityService.instance != null)
+                    }
+                    "readScreenElements" -> {
+                        val svc = NovaAccessibilityService.instance
+                        result.success(svc?.readScreenElements() ?: emptyList<Map<String, Any>>())
+                    }
+                    "clickScreenText" -> {
+                        val label = call.arguments as? String ?: ""
+                        result.success(NovaAccessibilityService.instance?.clickByText(label) == true)
+                    }
+                    "globalAction" -> {
+                        val act = call.arguments as? String ?: ""
+                        result.success(NovaAccessibilityService.instance?.performNamedGlobal(act) == true)
+                    }
+                    "tapScreen" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val x = (args?.get("x") as? Number)?.toFloat() ?: 0f
+                        val y = (args?.get("y") as? Number)?.toFloat() ?: 0f
+                        result.success(NovaAccessibilityService.instance?.tap(x, y) == true)
+                    }
+                    "swipeScreen" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val x1 = (args?.get("x1") as? Number)?.toFloat() ?: 0f
+                        val y1 = (args?.get("y1") as? Number)?.toFloat() ?: 0f
+                        val x2 = (args?.get("x2") as? Number)?.toFloat() ?: 0f
+                        val y2 = (args?.get("y2") as? Number)?.toFloat() ?: 0f
+                        result.success(NovaAccessibilityService.instance?.swipe(x1, y1, x2, y2) == true)
+                    }
+                    "launchPhoneApp" -> {
+                        val query = call.arguments as? String ?: ""
+                        result.success(launchInstalledApp(query))
+                    }
                     "setOverlayPillEnabled" -> {
                         val enabled = call.arguments as? Boolean ?: false
                         overlayPillPrefEnabled = enabled
@@ -140,7 +174,41 @@ class MainActivity : FlutterActivity() {
         "storage" to hasStoragePermission(),
         "mic" to hasMicPermission(),
         "notifications" to hasNotificationPermission(),
+        "accessibility" to (NovaAccessibilityService.instance != null),
     )
+
+    private fun openAccessibilitySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun launchInstalledApp(query: String): Boolean {
+        val clean = query.trim().lowercase()
+        if (clean.isEmpty()) return false
+        val pm = packageManager
+        val direct = pm.getLaunchIntentForPackage(query.trim())
+        if (direct != null) {
+            direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(direct)
+            return true
+        }
+        val mainIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+        val match = apps.firstOrNull {
+            it.loadLabel(pm).toString().trim().lowercase() == clean
+        } ?: apps.firstOrNull {
+            it.loadLabel(pm).toString().trim().lowercase().contains(clean)
+        }
+        val pkg = match?.activityInfo?.packageName ?: return false
+        val launch = pm.getLaunchIntentForPackage(pkg) ?: return false
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(launch)
+        return true
+    }
 
     private fun openOverlaySettings() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return

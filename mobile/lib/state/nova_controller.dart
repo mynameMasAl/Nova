@@ -169,6 +169,7 @@ class NovaController extends ChangeNotifier {
   bool _storageGranted = false;
   bool _micGranted = false;
   bool _notifGranted = false;
+  bool _accessibilityGranted = false;
   VoidCallback? onSystemOpenVoice;
 
   bool _darkMode = true;
@@ -272,8 +273,9 @@ class NovaController extends ChangeNotifier {
   bool get storageGranted => _storageGranted;
   bool get micGranted => _micGranted;
   bool get notifGranted => _notifGranted;
+  bool get accessibilityGranted => _accessibilityGranted;
   bool get hasCoreMobilePermissions =>
-      _overlayGranted && _storageGranted && _micGranted;
+      _overlayGranted && _storageGranted && _micGranted && _accessibilityGranted;
   NovaPillSize get pillSize => _pillSize;
   bool get pillAutoShrink => _pillAutoShrink;
   String get pillPosition => _pillPosition;
@@ -550,6 +552,7 @@ class NovaController extends ChangeNotifier {
     _storageGranted = map['storage'] == true;
     _micGranted = map['mic'] == true;
     _notifGranted = map['notifications'] == true;
+    _accessibilityGranted = map['accessibility'] == true;
     if (!_disposed) notifyListeners();
   }
 
@@ -582,6 +585,52 @@ class NovaController extends ChangeNotifier {
       await _systemChannel.invokeMethod<dynamic>('requestMicPermission');
       await refreshSystemPermissions();
     } catch (_) {}
+  }
+
+  Future<void> requestAccessibilityPermission() async {
+    try {
+      await _systemChannel.invokeMethod<dynamic>('requestAccessibilityPermission');
+    } catch (_) {}
+  }
+
+  Future<bool> performPhoneGlobalAction(String action) async {
+    try {
+      return await _systemChannel.invokeMethod<bool>('globalAction', action) ==
+          true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> clickPhoneScreenText(String label) async {
+    try {
+      return await _systemChannel.invokeMethod<bool>('clickScreenText', label) ==
+          true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> launchPhoneApp(String name) async {
+    try {
+      return await _systemChannel.invokeMethod<bool>('launchPhoneApp', name) ==
+          true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> readPhoneScreenElements() async {
+    try {
+      final res = await _systemChannel.invokeMethod<dynamic>('readScreenElements');
+      if (res is List) {
+        return res
+            .whereType<Map<dynamic, dynamic>>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {}
+    return <Map<String, dynamic>>[];
   }
 
   Future<void> syncSystemOverlayPill() async {
@@ -1731,6 +1780,59 @@ class NovaController extends ChangeNotifier {
         saved
             ? 'Tugas "$taskTitle" sudah dicatat dan dikirim ke antrean desktop.'
             : 'Tugas "$taskTitle" dicatat sementara di aplikasi.',
+      );
+      return;
+    }
+
+    // Local device-wide HP actions via Android AccessibilityService (when enabled).
+    final String lowClean = clean.toLowerCase();
+    if (_accessibilityGranted) {
+      if (RegExp(r'^(kembali|back|tombol kembali)$').hasMatch(lowClean)) {
+        final ok = await performPhoneGlobalAction('back');
+        await _completeVoiceReply(ok ? 'Kembali.' : 'Aksi kembali gagal.');
+        return;
+      }
+      if (RegExp(r'^(ke beranda|beranda|home|layar utama)$').hasMatch(lowClean)) {
+        final ok = await performPhoneGlobalAction('home');
+        await _completeVoiceReply(ok ? 'Ke layar utama.' : 'Aksi beranda gagal.');
+        return;
+      }
+      if (RegExp(r'^(buka notifikasi|lihat notifikasi)$').hasMatch(lowClean)) {
+        final ok = await performPhoneGlobalAction('notifications');
+        await _completeVoiceReply(ok ? 'Panel notifikasi dibuka.' : 'Gagal membuka notifikasi.');
+        return;
+      }
+      final Match? tapMatch =
+          RegExp(r'^(?:ketuk|klik|pencet|tekan)\s+(.+)$', caseSensitive: false)
+              .firstMatch(clean);
+      if (tapMatch != null) {
+        final label = tapMatch.group(1)!.trim();
+        final ok = await clickPhoneScreenText(label);
+        await _completeVoiceReply(
+          ok ? 'Berhasil mengetuk "$label".' : 'Tombol "$label" belum ditemukan di layar.',
+        );
+        return;
+      }
+      if (RegExp(r'\bbaca layar hp\b').hasMatch(lowClean)) {
+        final elems = await readPhoneScreenElements();
+        final names = elems.map((e) => (e['label'] ?? '').toString()).where((s) => s.isNotEmpty).take(10).toList();
+        await _completeVoiceReply(
+          names.isEmpty
+              ? 'Tidak ada elemen teks terbaca di layar HP saat ini.'
+              : 'Elemen layar HP: ${names.join(", ")}.',
+        );
+        return;
+      }
+    }
+    final Match? phoneAppMatch = RegExp(
+      r'^(?:buka|open)\s+(?:aplikasi\s+)?(.+?)\s+di\s+hp$',
+      caseSensitive: false,
+    ).firstMatch(clean);
+    if (phoneAppMatch != null) {
+      final appName = phoneAppMatch.group(1)!.trim();
+      final ok = await launchPhoneApp(appName);
+      await _completeVoiceReply(
+        ok ? '$appName dibuka di HP.' : 'Aplikasi "$appName" tidak ditemukan di HP.',
       );
       return;
     }

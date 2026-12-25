@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nova_accessibility_description">Memungkinkan Nova membaca elemen layar non-password, membuka aplikasi, melakukan tap/scroll, dan bernavigasi di seluruh HP saat Anda meminta.</string>
+</resources>

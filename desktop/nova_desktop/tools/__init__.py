@@ -37,6 +37,9 @@ from .screen_tool import (
     ScreenScrollTool,
     ScreenTaskTool,
     ScreenTypeTool,
+    UIClickTool,
+    UIInspectTool,
+    UISetValueTool,
 )
 from .scripts_tool import ScriptsRunTool
 from .whatsapp_tool import WhatsAppSendTool, WhatsAppTasksTool
@@ -92,4 +95,7 @@ def build_default_registry(
     registry.register(ScreenListWindowsTool(controller=controller))
     registry.register(ScreenFocusWindowTool(controller=controller))
     registry.register(ScreenOpenTool(controller=controller))
+    registry.register(UIInspectTool(controller=controller))
+    registry.register(UIClickTool(controller=controller))
+    registry.register(UISetValueTool(controller=controller))
     return registry

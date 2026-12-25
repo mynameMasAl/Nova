@@ -353,3 +353,38 @@ def test_mobile_blender_phrase_and_stale_stop_cleared(monkeypatch) -> None:
     assert "blender" in i.arguments["target"].lower()
     i2 = detect_fast_intent("Oke Nova Coba kamu buka di desktop saya aplikasi Blender 4.2")
     assert i2 is not None and i2.tool_name == "screen_open"
+
+
+def test_skydive_uia_set_of_marks_and_tools_registered() -> None:
+    import io
+    from PIL import Image
+    from nova_desktop.system.uia_agent import (
+        UIElementInfo,
+        format_elements_for_prompt,
+        render_set_of_marks_png,
+    )
+    from nova_desktop.tools import build_default_registry
+    from nova_desktop.config import NovaSettings
+    from unittest.mock import Mock
+
+    elems = [
+        UIElementInfo(1, "Save", "button", "ButtonControl", (10, 10, 90, 40), (50, 25), supports_invoke=True),
+        UIElementInfo(2, "Search", "input", "EditControl", (100, 10, 300, 40), (200, 25), supports_value=True),
+    ]
+    txt = format_elements_for_prompt(elems)
+    assert '[1] button "Save" (50,25) [ax_click]' in txt
+    assert '[2] input "Search" (200,25) [ax_set_value]' in txt
+
+    buf = io.BytesIO()
+    Image.new("RGB", (400, 200), (20, 24, 38)).save(buf, format="PNG")
+    marked = render_set_of_marks_png(buf.getvalue(), elems)
+    assert marked != buf.getvalue() and marked.startswith(b"\x89PNG")
+
+    reg = build_default_registry(
+        repo=Mock(local=Mock(get_pref=lambda k, d=None: d)),
+        llm=Mock(),
+        settings=NovaSettings(),
+    )
+    assert reg.get("ui_inspect") is not None
+    assert reg.get("ui_click") is not None
+    assert reg.get("ui_set_value") is not None
