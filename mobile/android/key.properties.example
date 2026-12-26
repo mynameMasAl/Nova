@@ -1,0 +1,10 @@
+# Salin berkas ini menjadi `mobile/android/key.properties` (jangan pernah di-commit!)
+# Buat keystore upload Play Store dulu dengan keytool:
+#   keytool -genkey -v -keystore C:\Users\<USER>\nova-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias nova
+#
+# Jika `key.properties` ada, Gradle otomatis memakai signing rilis dan `applicationId` di bawah.
+storeFile=C:\\Users\\<USER>\\nova-upload.jks
+storePassword=<GANTI_PASSWORD_STORE>
+keyAlias=nova
+keyPassword=<GANTI_PASSWORD_KEY>
+applicationId=id.nova.mobile
