@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import logging
 import re
 import time
+from collections import deque
 
 import httpx
 from realtime import AsyncRealtimeClient, RealtimePostgresChangesListenEvent as Change
@@ -22,6 +23,7 @@ class MobileWorker:
         self.realtime = None
         self.auth = None
         self.next_subscribe = 0.0
+        self.job_hints = deque(maxlen=64)
 
     async def subscribe(self, uid, token):
         if self.realtime and self.auth == (uid, token) and self.realtime.is_connected:
@@ -32,9 +34,13 @@ class MobileWorker:
                                             s.supabase_publishable_key, auto_reconnect=False)
         await self.realtime.set_auth(token)
         channel = self.realtime.channel("mobile-live-" + uid)
-        for table, event in [("jobs", Change.Insert), ("approvals", Change.Update)]:
-            channel.on_postgres_changes(event, lambda _: self.wake.set(), table=table,
-                                        schema="public", filter="user_id=eq." + uid)
+        def inserted(payload):
+            row = ((payload or {}).get("data") or {}).get("record") or {}
+            if row.get("kind") == KIND and row.get("status") == "queued" and row.get("id"):
+                self.job_hints.append((uid, row["id"]))
+                self.wake.set()
+        channel.on_postgres_changes(Change.Insert, inserted, table="jobs", schema="public", filter="user_id=eq." + uid)
+        channel.on_postgres_changes(Change.Update, lambda _: self.wake.set(), table="approvals", schema="public", filter="user_id=eq." + uid)
         await channel.subscribe()
         self.auth = (uid, token)
 
@@ -43,10 +49,11 @@ class MobileWorker:
             with suppress(Exception):
                 await self.realtime.close()
         self.realtime = self.auth = None
+        self.job_hints.clear()
 
     async def run(self):
         try:
-            async with httpx.AsyncClient(timeout=10) as client:
+            async with httpx.AsyncClient(timeout=10, http2=True) as client:
                 self.client = client
                 while True:
                     self.wake.clear()
@@ -57,14 +64,16 @@ class MobileWorker:
                             uid = self.repo.active_user_id
                             token = self.repo.session_mgr.session["access_token"]
                             pending = await self.tick(uid, token)
-                            if time.monotonic() >= self.next_subscribe:
-                                self.next_subscribe = time.monotonic() + 60
+                            if time.monotonic() >= self.next_subscribe or not (self.realtime and self.realtime.is_connected):
                                 try:
-                                    await asyncio.wait_for(self.subscribe(uid, token), 1)
+                                    await asyncio.wait_for(self.subscribe(uid, token), 3)
+                                    self.next_subscribe = time.monotonic() + 60
                                 except Exception as sub_exc:
                                     logger.debug("Realtime MobileWorker fallback polling (%s)", type(sub_exc).__name__)
                                     await self.disconnect()
-                            delay = 0.25 if pending else 0.75
+                                    self.next_subscribe = time.monotonic() + 15
+                            rt_ok = bool(self.realtime and self.realtime.is_connected)
+                            delay = 0 if self.job_hints else (0.75 if rt_ok else 0.30)
                         else:
                             await self.disconnect()
                     except Exception as exc:
@@ -100,18 +109,28 @@ class MobileWorker:
         for jid, state in list(progress.items()):
             if state.get("active"):
                 state.update(active=False, final={"status":"failed", "error":"Laptop terputus saat bekerja. Periksa hasil sebelum mengulang."})
-            if not state.get("final"):
-                await self.resume(uid, token, jid, state)
-            await self.publish(uid, token, key, progress, jid)
-        rows = await self.request(uid, token, "jobs", {"status":"eq.queued", "order":"created_at.asc",
-                                                        "select":"id", "limit":"1"})
-        if not rows:
-            return bool(progress)
-        jid = rows[0]["id"]
+            try:
+                if not state.get("final"):
+                    await self.resume(uid, token, jid, state)
+                await self.publish(uid, token, key, progress, jid)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in (401, 403, 429) or exc.response.status_code >= 500:
+                    raise
+                logger.warning("Hasil satu tugas belum tersinkron (%s)", exc.response.status_code)
+        hint = self.job_hints.popleft() if self.job_hints else None
+        if hint and hint[0] == uid:
+            jid = hint[1]
+        else:
+            rows = await self.request(uid, token, "jobs", {"status":"eq.queued", "order":"created_at.asc",
+                                                          "select":"id", "limit":"1"})
+            if not rows:
+                return bool(progress)
+            jid = rows[0]["id"]
         claimed = await self.request(uid, token, "jobs", {"status":"eq.queued", "id":"eq."+jid},
                                      {"status":"running"})
         if not claimed:
             return bool(progress)
+        received_at = datetime.now(timezone.utc).isoformat()
         state = progress[jid] = {"active":True}
         self.repo.local.set_pref(key, progress)
         self.wake.set()
@@ -136,9 +155,9 @@ class MobileWorker:
                 state["final"] = {"status":"done", "result":{"reply":datetime.now().strftime("Laptop terhubung. Jam laptop %H.%M.")}}
                 turn = None
             else:
-                turn = await self.agent.run(text, user_id=uid)
+                turn = await self.run_interruptible(text, uid, token, jid, st)
             if turn is None:
-                pass
+                state.setdefault("final", {"status": "cancelled", "error": "Diinterupsi dari HP."})
             elif turn.pending_approvals:
                 state["pending"] = [a["id"] for a in turn.pending_approvals]
             else:
@@ -154,9 +173,48 @@ class MobileWorker:
         finally:
             mobile_job.reset(marker)
         state["active"] = False
+        if state.get("final", {}).get("result"):
+            state["final"]["result"]["received_at"] = received_at
         self.repo.local.set_pref(key, progress)
         await self.publish(uid, token, key, progress, jid)
         return True
+
+    async def run_interruptible(self, text, uid, token, jid, screen_state):
+        task = asyncio.create_task(self.agent.run(text, user_id=uid))
+        stop_watch = asyncio.Event()
+
+        async def _watch_cancel():
+            while not stop_watch.is_set() and not task.done():
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(stop_watch.wait(), 0.5)
+                if stop_watch.is_set() or task.done():
+                    return False
+                try:
+                    cancelled = await self.request(uid, token, "jobs", {
+                        "id": "eq." + jid, "status": "eq.cancelled", "select": "id",
+                    })
+                    if cancelled:
+                        return True
+                except Exception:
+                    continue
+            return False
+
+        watcher = asyncio.create_task(_watch_cancel())
+        try:
+            done, _ = await asyncio.wait({task, watcher}, return_when=asyncio.FIRST_COMPLETED)
+            if task in done:
+                return await task
+            if watcher in done and watcher.result():
+                if screen_state is not None:
+                    screen_state.trigger_stop()
+                return None
+            return await task
+        finally:
+            stop_watch.set()
+            for pending in (task, watcher):
+                if not pending.done():
+                    pending.cancel()
+            await asyncio.gather(task, watcher, return_exceptions=True)
 
     async def resume(self, uid, token, jid, state):
         self.repo.local.expire_stale_approvals()

@@ -84,6 +84,11 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     _freeLiveLoopRunning = true;
     try {
       while (mounted && _freeLive) {
+        final state = widget.controller.pillState;
+        if (state == NovaPillVisualState.thinking || state == NovaPillVisualState.speaking) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          continue;
+        }
         if (mounted) {
           setState(() {
             _liveStatus =

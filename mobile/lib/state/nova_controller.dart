@@ -1593,6 +1593,7 @@ class NovaController extends ChangeNotifier {
   int _speechWatch = 0;
   String _activeSpeechText = '';
   Completer<void>? _remoteWaitCancel;
+  String? _interruptibleJob;
 
   /// Matches intentional voice interrupt phrases while guarding against
   /// Nova interrupting itself on words contained in its own spoken reply.
@@ -1618,10 +1619,19 @@ class NovaController extends ChangeNotifier {
   }
 
   Future<void> interruptAnswer() async {
+    final job = _interruptibleJob;
+    _interruptibleJob = null;
     _voiceTurnSeq++;
     _speechWatch++;
     _activeSpeechText = '';
     _cancelPendingRemoteWait();
+    final db = _client;
+    final uid = db?.auth.currentUser?.id;
+    if (job != null && db != null && uid != null) {
+      unawaited(db.from('jobs').update({'status': 'cancelled', 'error': 'Diinterupsi dari HP.'})
+          .eq('id', job).eq('user_id', uid).eq('kind', 'mobile_live_v1')
+          .inFilter('status', ['queued', 'running']).then<void>((_) {}, onError: (Object _) {}));
+    }
     await _speech.stop();
     await _stopNativeSpeech();
     if (!_disposed) {
@@ -1632,10 +1642,12 @@ class NovaController extends ChangeNotifier {
 
   Future<void> _listenForInterrupt(int watch) async {
     int emptyAttempts = 0;
+    int thinkingAttempts = 0;
     while (!_disposed &&
         voiceInterruptEnabled &&
         watch == _speechWatch &&
-        emptyAttempts < 3) {
+        emptyAttempts < 3 &&
+        thinkingAttempts < 10) {
       try {
         final words = await _voiceChannel.invokeMethod<String>('listen');
         if (watch != _speechWatch) return;
@@ -1644,11 +1656,29 @@ class NovaController extends ChangeNotifier {
           await interruptAnswer();
           return;
         }
-        emptyAttempts++;
+        final trimmed = words?.trim() ?? '';
+        final wordCount =
+            trimmed.isEmpty ? 0 : trimmed.split(RegExp(r'\s+')).length;
+        if (trimmed.isNotEmpty &&
+            !_activeSpeechText.contains(trimmed.toLowerCase()) &&
+            (isRemoteDesktopCommand(trimmed) ||
+                (_pillState == NovaPillVisualState.thinking &&
+                    wordCount >= 2))) {
+          await interruptAnswer();
+          await processVoiceOrTextPrompt(trimmed);
+          return;
+        }
+        if (_pillState == NovaPillVisualState.thinking) {
+          thinkingAttempts++;
+        } else {
+          emptyAttempts++;
+        }
       } catch (_) {
         return;
       }
-      if (emptyAttempts < 3 && watch == _speechWatch) {
+      if (emptyAttempts < 3 &&
+          thinkingAttempts < 10 &&
+          watch == _speechWatch) {
         await Future<void>.delayed(const Duration(milliseconds: 650));
       }
     }
@@ -1851,10 +1881,8 @@ class NovaController extends ChangeNotifier {
     _cancelPendingRemoteWait();
     _remoteWaitCancel = cancelSignal;
 
-    // Reuse the persistent owner-scoped Realtime channel and wait for
-    // SUBSCRIBED (max 900 ms on cold connect, 0 ms when already warm) so fast
-    // PC completions (<300 ms) are never missed before fallback polling.
-    await _ensureJobsRealtimeSubscribed(db, uid);
+    // Subscribe concurrently with the insert. Polling covers cold connections.
+    unawaited(_ensureJobsRealtimeSubscribed(db, uid));
     if (_disposed ||
         cancelSignal.isCompleted ||
         (seq != null && seq != _voiceTurnSeq)) {
@@ -1877,6 +1905,12 @@ class NovaController extends ChangeNotifier {
           'input': {'title': clean},
           'status': 'queued',
         });
+        if (!cancelSignal.isCompleted) {
+          _interruptibleJob = jobId;
+          if (voiceInterruptEnabled && !_voiceListening) {
+            unawaited(_listenForInterrupt(++_speechWatch));
+          }
+        }
       } catch (_) {
         await _completeVoiceReply(
           'Gagal mengirim perintah ke Supabase Cloud. Periksa koneksi internet Anda.',
@@ -1964,6 +1998,7 @@ class NovaController extends ChangeNotifier {
       );
     } finally {
       _pendingJobListeners.remove(jobId);
+      if (_interruptibleJob == jobId) _interruptibleJob = null;
       if (identical(_remoteWaitCancel, cancelSignal)) {
         _remoteWaitCancel = null;
       }
@@ -1974,6 +2009,11 @@ class NovaController extends ChangeNotifier {
   /// user dismisses it or starts a new turn (no 6-10s auto-close).
   Future<void> _completeVoiceReply(String reply, {int? seq}) async {
     if (seq != null && seq != _voiceTurnSeq) return;
+    if (voiceInterruptEnabled && _pillState == NovaPillVisualState.thinking) {
+      _speechWatch++;
+      await _stopNativeSpeech();
+      if (_disposed || (seq != null && seq != _voiceTurnSeq)) return;
+    }
     _voiceReply = reply;
     _voiceListening = false;
     voiceLevel.value = 0;
