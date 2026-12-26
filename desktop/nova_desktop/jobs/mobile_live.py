@@ -4,6 +4,7 @@ from contextlib import suppress
 from datetime import datetime, timezone
 import logging
 import re
+import time
 
 import httpx
 from realtime import AsyncRealtimeClient, RealtimePostgresChangesListenEvent as Change
@@ -20,6 +21,7 @@ class MobileWorker:
         self.wake = asyncio.Event()
         self.realtime = None
         self.auth = None
+        self.next_subscribe = 0.0
 
     async def subscribe(self, uid, token):
         if self.realtime and self.auth == (uid, token) and self.realtime.is_connected:
@@ -55,15 +57,14 @@ class MobileWorker:
                             uid = self.repo.active_user_id
                             token = self.repo.session_mgr.session["access_token"]
                             pending = await self.tick(uid, token)
-                            try:
-                                await asyncio.wait_for(self.subscribe(uid, token), 5)
-                            except Exception as sub_exc:
-                                logger.debug("Realtime MobileWorker fallback polling (%s)", type(sub_exc).__name__)
-                                await self.disconnect()
-                            if self.realtime:
-                                delay = 1 if pending else 3
-                            else:
-                                delay = 1 if pending else 2
+                            if time.monotonic() >= self.next_subscribe:
+                                self.next_subscribe = time.monotonic() + 60
+                                try:
+                                    await asyncio.wait_for(self.subscribe(uid, token), 1)
+                                except Exception as sub_exc:
+                                    logger.debug("Realtime MobileWorker fallback polling (%s)", type(sub_exc).__name__)
+                                    await self.disconnect()
+                            delay = 0.25 if pending else 0.75
                         else:
                             await self.disconnect()
                     except Exception as exc:

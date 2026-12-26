@@ -578,7 +578,7 @@ def detect_fast_intent(text: str) -> Optional[FastIntent]:
     close_match = _VERB_CLOSE_RE.match(clean)
     if close_match:
         close_target = _strip_target_noise(_fix_stt_typos(close_match.group(1)))
-        if close_match.group(1).strip().lower() in {"jendela", "jendela ini", "jendela aktif", "aplikasi ini", "aplikasi aktif", "window"}:
+        if close_match.group(1).strip().lower() in {"jendela", "jendelanya", "jendela ini", "jendela aktif", "aplikasi ini", "aplikasi aktif", "window"}:
             close_target = "jendela aktif"
         if close_target and close_target.lower() not in _NON_APP_WORDS:
             return FastIntent(
