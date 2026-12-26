@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
 import httpx
@@ -46,6 +47,8 @@ class DiscordSummaryTool(NovaTool):
                 "message": "Channel ID Discord belum diisi. Sebutkan channel_id atau atur di Pengaturan > Discord.",
             }
         channel_id = raw_ch
+        if not re.fullmatch(r"\d{1,30}", channel_id):
+            return {"ok": False, "message": "Channel ID Discord tidak valid (harus berupa angka)."}
         limit = max(1, min(50, int(arguments.get("limit", 20))))
         headers = {"Authorization": f"Bot {token}"}
         async with httpx.AsyncClient(timeout=10.0) as client:

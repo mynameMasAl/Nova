@@ -76,7 +76,7 @@ class NovaSettings(BaseSettings):
     nova_allowed_origins: str = Field(default="http://127.0.0.1:8787")
     nova_everything_cli: str = Field(default="es.exe")
 
-    nova_whisper_model: str = Field(default="small")
+    nova_whisper_model: str = Field(default="base")
     nova_whisper_compute_type: str = Field(default="int8")
     nova_tts_voice_id: str = Field(default="id-ID-ArdiNeural")
     nova_tts_voice_en: str = Field(default="en-US-AndrewNeural")

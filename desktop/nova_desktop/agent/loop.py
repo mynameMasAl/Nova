@@ -39,6 +39,8 @@ def tool_needs_approval(tool: Any, arguments: dict[str, Any], *, require_approva
     Even when ``require_approval`` is enabled, screen capture asks only ONCE.
     Windows UAC prompts and sensitive-window guards remain enforced inside tools.
     """
+    if tool.name == "whatsapp_send_message":
+        return True
     if not require_approval:
         return False
     checker = getattr(tool, "requires_approval", None)

@@ -189,10 +189,14 @@ create policy "own notifications" on public.notifications
 create policy "own log" on public.command_log
   for select to authenticated
   using (user_id = (select auth.uid()));
+create policy "own log insert" on public.command_log
+  for insert to authenticated
+  with check (user_id = (select auth.uid()));
 
 revoke all on public.profiles, public.tasks, public.modes, public.rules, public.summaries, public.approvals, public.jobs, public.notifications, public.command_log from public, anon, authenticated;
 grant select, insert, update, delete on public.profiles, public.tasks, public.modes, public.rules, public.summaries, public.approvals, public.jobs, public.notifications to authenticated;
-grant select on public.command_log to authenticated;
+grant select, insert on public.command_log to authenticated;
+grant usage, select on sequence public.command_log_id_seq to authenticated;
 
 alter publication supabase_realtime add table public.notifications, public.approvals, public.jobs, public.modes, public.tasks, public.nova_tasks, public.nova_commands, public.nova_desktop;
 

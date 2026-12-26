@@ -97,8 +97,8 @@ class BriefingService {
     ),
     (name: 'BBC Indonesia', url: 'https://feeds.bbci.co.uk/indonesia/rss.xml'),
     (
-      name: 'Antara News',
-      url: 'https://www.antaranews.com/rss/terkini.xml',
+      name: 'Republika',
+      url: 'https://www.republika.co.id/rss',
     ),
   ];
 

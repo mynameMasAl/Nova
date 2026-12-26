@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Callable, Optional
 
 import httpx
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -611,6 +611,32 @@ class UsageQuotaDialog(NovaGlassDialog):
         self.show_notice("Penghitung kuota lokal sudah direset.", ok=True)
 
 
+class _ActionRowButton(QPushButton):
+    """QPushButton whose sizing delegates to its internal wrapped layout."""
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        lay = self.layout()
+        return lay.hasHeightForWidth() if lay is not None else super().hasHeightForWidth()
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        lay = self.layout()
+        return max(50, lay.heightForWidth(width)) if lay is not None else super().heightForWidth(width)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        lay = self.layout()
+        if lay is None:
+            return super().sizeHint()
+        sh = lay.sizeHint()
+        return QSize(sh.width(), max(50, sh.height()))
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        lay = self.layout()
+        if lay is None:
+            return super().minimumSizeHint()
+        sh = lay.minimumSize()
+        return QSize(sh.width(), max(50, sh.height()))
+
+
 class PengaturanView(QWidget):
     """3-column Liquid Glass settings layout matching Desktop · 05 Pengaturan."""
 
@@ -968,7 +994,7 @@ class PengaturanView(QWidget):
         *,
         sub_label_widget: Optional[QLabel] = None,
     ) -> QPushButton:
-        btn = QPushButton()
+        btn = _ActionRowButton()
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setStyleSheet(
             "QPushButton { background: transparent; border: none; text-align: left; border-radius: 14px; padding: 4px; }"
@@ -997,7 +1023,7 @@ class PengaturanView(QWidget):
             self._chev_labels: list[QLabel] = []
         self._chev_labels.append(chev)
         lay.addWidget(chev)
-        btn.setMinimumHeight(50)
+        btn.setMinimumHeight(52)
         return btn
 
     def _toggle_theme(self) -> None:

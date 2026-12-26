@@ -56,6 +56,42 @@ class LaptopStore {
         .select('id')
         .single();
   }
+
+  /// Streams real-time row updates for a single owned `mobile_live_v1` job.
+  Stream<LaptopMap>? watch(String id) {
+    checkAccount();
+    late final StreamController<LaptopMap> ctrl;
+    RealtimeChannel? channel;
+    ctrl = StreamController<LaptopMap>(
+      onCancel: () {
+        final ch = channel;
+        channel = null;
+        if (ch != null) unawaited(db.removeChannel(ch));
+      },
+    );
+    channel = db
+        .channel('mobile-live-laptop-$id')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.update,
+          schema: 'public',
+          table: 'jobs',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'id',
+            value: id,
+          ),
+          callback: (payload) {
+            final row = Map<String, dynamic>.from(payload.newRecord);
+            if (row['user_id'] == owner &&
+                db.auth.currentUser?.id == owner &&
+                !ctrl.isClosed) {
+              ctrl.add(row);
+            }
+          },
+        )
+        .subscribe();
+    return ctrl.stream;
+  }
 }
 
 /// Only the approval buttons can decide. The voice model receives no approval IDs.
@@ -131,32 +167,54 @@ class LiveLaptop {
 
   Future<LaptopMap> _watch(String id, bool? online, int revision) async {
     var errors = 0;
-    while (!_closed && revision == _revision) {
-      try {
-        final row = await store.read(id);
-        if (_closed || revision != _revision) break;
-        if (row == null) throw StateError('Perintah tidak ditemukan');
-        final result = _describe(row, online);
-        final pending = result['status'] == 'approval_required';
-        _show(
-          result['message'],
-          pending ? row['result']['approval']['id'] as String : null,
-        );
-        if (const ['done', 'failed', 'cancelled'].contains(result['status'])) {
-          return result;
+    final List<LaptopMap> pushQueue = [];
+    Completer<void>? wake;
+    StreamSubscription<LaptopMap>? sub;
+    try {
+      sub = store.watch(id)?.listen((row) {
+        pushQueue.add(row);
+        final w = wake;
+        if (w != null && !w.isCompleted) w.complete();
+      });
+    } catch (_) {}
+    try {
+      while (!_closed && revision == _revision) {
+        try {
+          final LaptopMap? row = pushQueue.isNotEmpty
+              ? pushQueue.removeAt(0)
+              : await store.read(id);
+          if (_closed || revision != _revision) break;
+          if (row == null) throw StateError('Perintah tidak ditemukan');
+          final result = _describe(row, online);
+          final pending = result['status'] == 'approval_required';
+          _show(
+            result['message'],
+            pending ? row['result']['approval']['id'] as String : null,
+          );
+          if (const ['done', 'failed', 'cancelled'].contains(result['status'])) {
+            return result;
+          }
+          errors = 0;
+        } catch (_) {
+          if (++errors >= 4) {
+            _show('Koneksi terputus. Cek hasil di Tugas sebelum mengulang.');
+            return {'status': 'unknown', 'message': message};
+          }
         }
-        errors = 0;
-      } catch (_) {
-        if (++errors >= 4) {
-          _show('Koneksi terputus. Cek hasil di Tugas sebelum mengulang.');
-          return {'status': 'unknown', 'message': message};
-        }
+        if (pushQueue.isNotEmpty) continue;
+        wake = Completer<void>();
+        await Future.any<void>([
+          wake.future,
+          Future<void>.delayed(
+            Duration(milliseconds: online == false ? 3000 : 700),
+          ),
+        ]);
+        wake = null;
       }
-      await Future<void>.delayed(
-        Duration(milliseconds: online == false ? 3000 : 900),
-      );
+      return {'status': 'closed'};
+    } finally {
+      await sub?.cancel();
     }
-    return {'status': 'closed'};
   }
 
   Future<LaptopMap> _run(String instruction) async {

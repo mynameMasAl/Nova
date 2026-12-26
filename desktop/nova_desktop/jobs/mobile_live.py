@@ -120,9 +120,9 @@ class MobileWorker:
             if not isinstance(text, str) or not 0 < len(text.strip()) <= 600:
                 raise ValueError("Invalid instruction")
             self.check_owner(uid)
-            # Strip location filler ("di desktop saya", "di laptop", "di pc") anywhere so fast-intents hit instantly.
+            # Remove a trailing device designation, preserving locations inside instructions.
             text = re.sub(
-                r"(?i)\s+di\s+(?:laptop|desktop|pc)(?:\s+(?:saya|aku|ku))?(?=\s|[.!?]*$)",
+                r"(?i)\s+di\s+(?:windows(?:\s+pc)?|laptop|desktop|pc)(?:\s+(?:saya|aku|ku))?(?=[.!?]*$)",
                 "",
                 text.strip(),
             ).strip()

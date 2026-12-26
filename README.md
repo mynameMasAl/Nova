@@ -12,7 +12,7 @@ Nova adalah asisten pribadi lintas perangkat (Windows Desktop + Android Mobile +
        │  (jobs `mobile_live_v1`, approvals, modes, tasks)
        ▼
 [Nova Desktop (Python / PySide6 + FastAPI 127.0.0.1:8787)]
-   ├── STT lokal: `faster-whisper` (`small`, int8, `cpu_threads=8`, startup warm)
+   ├── STT lokal: `faster-whisper` (`base` multibahasa, int8 di CPU, dimuat saat Nova dibuka)
    ├── TTS gratis: Microsoft Edge Neural TTS (`id-ID-ArdiNeural`, dll.) + Piper offline
    ├── Screen Reader lokal: in-process Windows UI Automation (`uiautomation`, ~32 ms warm)
    └── AI Router: `ai-proxy` (DeepSeek -> Gemini Flash) + fallback Ollama lokal

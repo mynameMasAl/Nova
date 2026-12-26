@@ -20,6 +20,30 @@ def _safe_search_roots() -> list[Path]:
     return [p for p in candidates if p.exists()]
 
 
+_SENSITIVE_DIR_NAMES = frozenset({".nova_data", ".ssh", ".gnupg", ".aws", ".kube", ".docker"})
+_SENSITIVE_FILENAMES = frozenset({".env", ".fernet.key", "key.properties", "id_rsa", "id_ed25519", "id_ecdsa", "credentials"})
+_SENSITIVE_EXTS = (".key", ".pem", ".p12", ".pfx", ".jks", ".keystore", ".enc")
+_SYSTEM_ROOT_NAMES = frozenset({"windows", "program files", "program files (x86)", "programdata", "system volume information"})
+
+
+def is_sensitive_path(path: Path, *, write: bool = False) -> bool:
+    """Block reading/modifying secrets, keystores, Nova data dirs, or OS system dirs."""
+    resolved = path.expanduser().resolve()
+    name_low = resolved.name.lower()
+    if name_low in _SENSITIVE_FILENAMES:
+        return True
+    if name_low.startswith(".env.") and name_low != ".env.example":
+        return True
+    if name_low.endswith(_SENSITIVE_EXTS):
+        return True
+    parts_low = {part.lower() for part in resolved.parts}
+    if parts_low & _SENSITIVE_DIR_NAMES:
+        return True
+    if write and len(resolved.parts) >= 2 and resolved.parts[1].lower() in _SYSTEM_ROOT_NAMES:
+        return True
+    return False
+
+
 class FilesSearchTool(NovaTool):
     name = "files_search"
     description = "Mencari file/folder di desktop menggunakan Everything (es.exe) atau pemindaian Python."
@@ -85,6 +109,8 @@ class FilesReadTool(NovaTool):
 
     async def execute(self, arguments: dict[str, Any], *, user_id: str) -> dict[str, Any]:
         target = Path(str(arguments["path"])).expanduser().resolve()
+        if is_sensitive_path(target, write=False):
+            return {"ok": False, "blocked": True, "message": "Akses ditolak: berkas sensitif atau rahasia dilindungi."}
         if not target.exists() or not target.is_file():
             return {"ok": False, "message": "Berkas tidak ditemukan."}
         try:
@@ -241,15 +267,23 @@ class FilesMoveTool(NovaTool):
 
     async def execute(self, arguments: dict[str, Any], *, user_id: str) -> dict[str, Any]:
         dest = Path(str(arguments["destination"])).expanduser().resolve()
+        if is_sensitive_path(dest, write=True):
+            return {"ok": False, "blocked": True, "message": "Tujuan ditolak: folder sensitif atau sistem dilindungi."}
         dest.mkdir(parents=True, exist_ok=True)
         moved: list[str] = []
+        blocked: list[str] = []
         for raw_src in arguments.get("sources") or []:
             src = Path(str(raw_src)).expanduser().resolve()
+            if is_sensitive_path(src, write=True):
+                blocked.append(str(src))
+                continue
             if src.exists():
                 target = dest / src.name
                 shutil.move(str(src), str(target))
                 moved.append(str(target))
-        return {"ok": True, "moved_count": len(moved), "moved": moved}
+        if blocked and not moved:
+            return {"ok": False, "blocked": True, "message": "Akses ditolak: berkas sensitif atau sistem dilindungi."}
+        return {"ok": True, "moved_count": len(moved), "moved": moved, "blocked": blocked}
 
 
 class FilesDeleteTool(NovaTool):
@@ -268,9 +302,15 @@ class FilesDeleteTool(NovaTool):
 
     async def execute(self, arguments: dict[str, Any], *, user_id: str) -> dict[str, Any]:
         deleted: list[str] = []
+        blocked: list[str] = []
         for raw_path in arguments.get("paths") or []:
             target = Path(str(raw_path)).expanduser().resolve()
+            if is_sensitive_path(target, write=True):
+                blocked.append(str(target))
+                continue
             if target.exists() and target.is_file():
                 target.unlink()
                 deleted.append(str(target))
-        return {"ok": True, "deleted_count": len(deleted), "deleted": deleted}
+        if blocked and not deleted:
+            return {"ok": False, "blocked": True, "message": "Akses ditolak: berkas sensitif atau sistem dilindungi."}
+        return {"ok": True, "deleted_count": len(deleted), "deleted": deleted, "blocked": blocked}

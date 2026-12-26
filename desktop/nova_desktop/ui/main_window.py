@@ -339,8 +339,9 @@ class NovaMainWindow(QMainWindow):
         else:
             self._root_stack.setCurrentIndex(0)
 
-        if prefs.get("pill_visible", True):
-            self.pill.show()
+        if app_inst is not None:
+            app_inst.applicationStateChanged.connect(self._sync_foreground_pill)
+            self._sync_foreground_pill(app_inst.applicationState())
 
         # Periodic UI refresh (keeps jobs, approvals, and tasks fresh)
         self._refresh_timer = QTimer(self)
@@ -593,10 +594,17 @@ class NovaMainWindow(QMainWindow):
     def _submit_prompt(self, text: str) -> None:
         self.voice.submit_text_command(text)
 
+    def _sync_foreground_pill(self, state):
+        if state == Qt.ApplicationState.ApplicationActive:
+            self.pill.hide()
+        elif self.svc.repo.local.get_pref("pill_visible", True):
+            self.pill.show()
+            self.pill.raise_()
+
     def _on_voice_state(self, state: str, msg: str) -> None:
         if state == "idle" and msg in ("Dihentikan.", "Mikrofon dinonaktifkan."):
             self.pill.dismiss()
-        if state in ("listening", "thinking", "speaking", "waiting_approval") and bool(
+        if QApplication.applicationState() != Qt.ApplicationState.ApplicationActive and state in ("listening", "thinking", "speaking", "waiting_approval") and bool(
             self.svc.repo.local.get_pref("pill_visible", True)
         ):
             if not self.pill.isVisible():
@@ -612,7 +620,7 @@ class NovaMainWindow(QMainWindow):
         self.suara_view.set_voice_state("listening", levels=bars)
 
     def _on_answer_ready(self, reply: str) -> None:
-        if not self.voice._cancel_token.is_set() and bool(self.svc.repo.local.get_pref("pill_visible", True)):
+        if QApplication.applicationState() != Qt.ApplicationState.ApplicationActive and not self.voice._cancel_token.is_set() and bool(self.svc.repo.local.get_pref("pill_visible", True)):
             self.pill.show_answer_card(reply)
         self.refresh_all_views()
 

@@ -8,7 +8,11 @@ import threading
 from typing import Optional
 
 from faster_whisper import WhisperModel
+from faster_whisper.utils import download_model
+from huggingface_hub.errors import LocalEntryNotFoundError
+from pathlib import Path
 
+from ..agent.intents import fix_stt_typos
 from ..config import NovaSettings, get_settings
 from .audio_io import SAMPLE_RATE, decode_audio_bytes_to_pcm
 
@@ -32,8 +36,17 @@ class STTEngine:
                     self.settings.nova_whisper_compute_type,
                 )
                 cpu_threads = max(4, min(8, os.cpu_count() or 4))
+                model_source = self.settings.nova_whisper_model
+                if not Path(model_source).is_dir():
+                    try:
+                        cached = Path(download_model(model_source, local_files_only=True))
+                    except LocalEntryNotFoundError:
+                        pass
+                    else:
+                        if all((cached / f).is_file() for f in ("model.bin", "config.json", "tokenizer.json")):
+                            model_source = str(cached)
                 self._model = WhisperModel(
-                    self.settings.nova_whisper_model,
+                    model_source,
                     device="cpu",
                     compute_type=self.settings.nova_whisper_compute_type,
                     cpu_threads=cpu_threads,
@@ -68,8 +81,9 @@ class STTEngine:
             vad_filter=True,
             vad_parameters={"min_silence_duration_ms": 350, "threshold": 0.40},
             condition_on_previous_text=False,
-            beam_size=2,
+            beam_size=1,
         )
         text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
+        text = fix_stt_typos(text)
         detected = getattr(info, "language", None) or effective_lang
         return {"text": text, "language": str(detected)}

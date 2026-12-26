@@ -12,6 +12,7 @@ from PySide6.QtCore import (
     QPointF,
     QPropertyAnimation,
     QRectF,
+    QSize,
     Qt,
     QTimer,
     Property,
@@ -381,8 +382,17 @@ class NovaSwitch(QPushButton):
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        bg = QColor("#3A46E6") if self.isChecked() else QColor(255, 255, 255, 55)
-        painter.setPen(QPen(QColor(255, 255, 255, 70), 1.0))
+        is_dark = GlassCard._GLOBAL_THEME_MODE != "light"
+        if self.isChecked():
+            bg = QColor("#3A46E6")
+            brd = QColor(255, 255, 255, 84)
+        elif is_dark:
+            bg = QColor(255, 255, 255, 55)
+            brd = QColor(255, 255, 255, 70)
+        else:
+            bg = QColor(27, 30, 36, 46)
+            brd = QColor(27, 30, 36, 68)
+        painter.setPen(QPen(brd, 1.0))
         painter.setBrush(bg)
         painter.drawRoundedRect(QRectF(0.5, 0.5, 45, 25), 12.5, 12.5)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -671,12 +681,15 @@ class LiquidSegmentedControl(GlassCard):
         self._ind_w = 0.0
 
         self.setFixedHeight(40)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         lay.setSpacing(4)
         for opt in self._options:
             btn = QPushButton(opt)
             btn.setFixedHeight(32)
+            btn.setMinimumWidth(0)
+            btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _c=False, v=opt: self._on_clicked(v))
             self._buttons[opt] = btn
@@ -722,6 +735,20 @@ class LiquidSegmentedControl(GlassCard):
         else:
             self.changed.emit(val)
 
+    def sizeHint(self) -> QSize:  # noqa: N802
+        fm = self.fontMetrics()
+        max_label = max((fm.horizontalAdvance(opt) for opt in self._options), default=48)
+        seg_w = max(72, max_label + 28)
+        n = len(self._options)
+        return QSize(seg_w * n + 4 * max(0, n - 1) + 8, 40)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        fm = self.fontMetrics()
+        max_label = max((fm.horizontalAdvance(opt) for opt in self._options), default=40)
+        seg_w = max(56, max_label + 16)
+        n = len(self._options)
+        return QSize(seg_w * n + 4 * max(0, n - 1) + 8, 40)
+
     def set_active(self, val: str, animate: bool = True) -> None:
         """Select option and glide indicator with bouncy overshoot."""
         if val not in self._buttons:
@@ -732,6 +759,7 @@ class LiquidSegmentedControl(GlassCard):
             and self._ind_w > 0
             and g.width() > 0
             and abs(self._ind_x - float(g.x())) < 0.5
+            and abs(self._ind_w - float(g.width())) < 0.5
             and self._group.state() != QParallelAnimationGroup.State.Running
         ):
             return
@@ -767,18 +795,29 @@ class LiquidSegmentedControl(GlassCard):
             fw = "600" if active else "500"
             btn.setStyleSheet(
                 f"QPushButton {{ background: transparent; border: none; border-radius: 16px; "
-                f"padding: 4px 12px; font-size: 12px; font-weight: {fw}; color: {col}; outline: none; }}"
+                f"padding: 0px 4px; margin: 0px; font-size: 12px; font-weight: {fw}; color: {col}; "
+                f"outline: none; text-align: center; }}"
                 f"QPushButton:hover {{ color: {self._palette.text_primary if not active else '#FFFFFF'}; }}"
             )
 
+    def _snap_to_current(self) -> None:
+        if self._group.state() != QParallelAnimationGroup.State.Running:
+            self.set_active(self._current, animate=False)
+
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        QTimer.singleShot(0, lambda: self.set_active(self._current, animate=False))
+        if self.layout() is not None:
+            self.layout().activate()
+        self.set_active(self._current, animate=False)
+        QTimer.singleShot(0, self._snap_to_current)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        if self._group.state() != QParallelAnimationGroup.State.Running:
-            self.set_active(self._current, animate=False)
+        if self.layout() is not None:
+            self.layout().activate()
+        self._group.stop()
+        self.set_active(self._current, animate=False)
+        QTimer.singleShot(0, self._snap_to_current)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)

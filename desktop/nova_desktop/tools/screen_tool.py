@@ -561,7 +561,8 @@ class ScreenOpenTool(NovaTool):
         "pwsh", "pwsh.exe", "wscript", "cscript", "mshta", "regedit", "regedit.exe",
     })
     _RISKY_EXTS = (".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse", ".wsf", ".msi", ".reg", ".hta")
-    _SHELL_META = ("&", "|", ";", "`", "$", "<", ">", "\n", "\r")
+    _SHELL_META = ("&", "|", ";", "`", "$", "<", ">", "%", "^", "!", "(", ")", "\n", "\r", "\x00")
+    _UNSAFE_SCHEMES = ("javascript:", "vbscript:", "data:", "jscript:", "mhtml:", "file:")
 
     def __init__(self, controller: DesktopController) -> None:
         self.controller = controller
@@ -570,7 +571,11 @@ class ScreenOpenTool(NovaTool):
         raw = str(arguments.get("target") or "").strip().strip('"\'').lower()
         if not raw:
             return False
-        if any(ch in raw for ch in self._SHELL_META):
+        if "\n" in raw or "\r" in raw or "\x00" in raw:
+            return True
+        if raw.startswith(self._UNSAFE_SCHEMES):
+            return True
+        if not raw.startswith(("http://", "https://")) and any(ch in raw for ch in self._SHELL_META):
             return True
         if raw in self._RISKY_TARGETS:
             return True

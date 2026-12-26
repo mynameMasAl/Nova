@@ -312,20 +312,6 @@ class ScreenTaskAgent:
                         f"Aplikasi sensitif terdeteksi ('{title}'). Nova berhenti demi keamanan.",
                         blocked=True,
                     )
-            try:
-                raw_png_bytes = capture_primary_screen_png(max_width=self.capture_max_width)
-            except Exception as exc:
-                return _finish(False, f"Gagal menangkap layar: {exc}")
-            frame_hash = hashlib.md5(raw_png_bytes).hexdigest()
-            frame_unchanged = bool(last_frame_hash and frame_hash == last_frame_hash)
-            last_frame_hash = frame_hash
-
-            ui_elements = [] if self.controller.dry_run else observe_ui_tree(max_nodes=140, max_elements=24)
-            png_bytes = render_set_of_marks_png(raw_png_bytes, ui_elements) if ui_elements else raw_png_bytes
-            ui_elements_text = format_elements_for_prompt(ui_elements)
-            if frame_unchanged:
-                history.append("(catatan: layar belum berubah sejak langkah sebelumnya)")
-
             cursor = self.controller.cursor_pos()
             def screen_available():
                 if self.controller.dry_run:
@@ -342,6 +328,8 @@ class ScreenTaskAgent:
                         and perms.is_granted("screen_capture") and (show_only or perms.is_granted("input_control")))
             if not screen_available():
                 return _finish(False, "Layar sensitif atau izin dicabut. Tugas dihentikan.")
+            ui_elements = [] if self.controller.dry_run else observe_ui_tree(max_nodes=140, max_elements=24)
+            ui_elements_text = format_elements_for_prompt(ui_elements)
             screen = self.controller.screen_size()
             prompt = build_action_prompt(
                 instruction=task,
@@ -354,12 +342,29 @@ class ScreenTaskAgent:
                 ui_elements_text=ui_elements_text,
                 background_mode=background_mode,
             )
-            try:
-                decision = asyncio.run(self.llm.propose_screen_action(png_bytes, prompt))
-            except Exception as exc:
-                decision = {"_error": True, "message": str(exc)}
+            text_first = bool(background_mode and not show_only and ui_elements and hasattr(self.llm, "propose_screen_action_from_text"))
+            decision = None
+            if text_first:
+                try:
+                    decision = asyncio.run(self.llm.propose_screen_action_from_text(prompt))
+                except Exception:
+                    pass
+            if not isinstance(decision, dict) or decision.get("_error") or decision.get("action") not in BACKGROUND_ACTIONS:
+                try:
+                    raw_png_bytes = capture_primary_screen_png(max_width=self.capture_max_width)
+                except Exception as exc:
+                    return _finish(False, f"Gagal menangkap layar: {exc}")
+                frame_hash = hashlib.md5(raw_png_bytes).hexdigest()
+                if frame_hash == last_frame_hash:
+                    prompt += "\nLayar belum berubah sejak langkah visual sebelumnya."
+                last_frame_hash = frame_hash
+                png_bytes = render_set_of_marks_png(raw_png_bytes, ui_elements) if ui_elements else raw_png_bytes
+                try:
+                    decision = asyncio.run(self.llm.propose_screen_action(png_bytes, prompt))
+                except Exception as exc:
+                    decision = {"_error": True, "message": str(exc)}
             # Fallback to fast UIA text reasoning via DeepSeek when Vision hits quota or fails!
-            if (not isinstance(decision, dict) or decision.get("_error")) and hasattr(self.llm, "propose_screen_action_from_text"):
+            if not text_first and (not isinstance(decision, dict) or decision.get("_error")) and hasattr(self.llm, "propose_screen_action_from_text"):
                 try:
                     decision = asyncio.run(self.llm.propose_screen_action_from_text(prompt))
                 except Exception as exc:
@@ -417,6 +422,8 @@ class ScreenTaskAgent:
                 )
                 continue
 
+            if not self.controller.dry_run and title != get_foreground_window_title():
+                return _finish(False, "Jendela aktif berubah saat Nova merencanakan aksi. Silakan ulangi perintah.", stopped=True)
             ok, detail = self._execute_action(action, decision, label)
             if yield_on_user_input and not self.controller.dry_run:
                 nova_injected_tick = get_last_input_tick()

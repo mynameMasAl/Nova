@@ -22,6 +22,7 @@ import time
 import webbrowser
 from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import urlparse
 
 import mss
 from PIL import Image
@@ -85,8 +86,24 @@ if IS_WINDOWS:  # pragma: no branch
     _WNDENUMPROC = ctypes.WINFUNCTYPE(_wt.BOOL, _wt.HWND, _wt.LPARAM)
     _user32.EnumWindows.argtypes = [_WNDENUMPROC, _wt.LPARAM]
     _user32.EnumWindows.restype = _wt.BOOL
+    _user32.PostMessageW.argtypes = [_wt.HWND, _wt.UINT, _wt.WPARAM, _wt.LPARAM]
+    _user32.PostMessageW.restype = _wt.BOOL
+    _user32.GetClassNameW.argtypes = [_wt.HWND, _wt.LPWSTR, ctypes.c_int]
+    _user32.GetClassNameW.restype = ctypes.c_int
     _user32.SetWindowDisplayAffinity.argtypes = [_wt.HWND, _wt.DWORD]
     _user32.SetWindowDisplayAffinity.restype = _wt.BOOL
+    _kernel32.OpenProcess.argtypes = [_wt.DWORD, _wt.BOOL, _wt.DWORD]
+    _kernel32.OpenProcess.restype = _wt.HANDLE
+    _kernel32.CloseHandle.argtypes = [_wt.HANDLE]
+    _kernel32.CloseHandle.restype = _wt.BOOL
+    if hasattr(_kernel32, "QueryFullProcessImageNameW"):
+        _kernel32.QueryFullProcessImageNameW.argtypes = [
+            _wt.HANDLE,
+            _wt.DWORD,
+            _wt.LPWSTR,
+            ctypes.POINTER(_wt.DWORD),
+        ]
+        _kernel32.QueryFullProcessImageNameW.restype = _wt.BOOL
     if hasattr(_user32, "OpenInputDesktop"):
         _user32.OpenInputDesktop.argtypes = [_wt.DWORD, _wt.BOOL, _wt.DWORD]
         _user32.OpenInputDesktop.restype = _wt.HANDLE
@@ -474,13 +491,17 @@ def list_windows(visible_only: bool = True, limit: int = 80) -> list[dict[str, A
             title = buf.value.strip()
             if not title:
                 return True
+            minimized = bool(_user32.IsIconic(hwnd))
             rect = _wintypes.RECT()
             if not _user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-                return True
-            w = int(rect.right - rect.left)
-            h = int(rect.bottom - rect.top)
-            if w < 80 or h < 40:
-                return True
+                if not minimized:
+                    return True
+                w, h = 0, 0
+            else:
+                w = int(rect.right - rect.left)
+                h = int(rect.bottom - rect.top)
+                if not minimized and (w < 80 or h < 40):
+                    return True
             pid = _wintypes.DWORD(0)
             _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
             results.append(
@@ -489,7 +510,7 @@ def list_windows(visible_only: bool = True, limit: int = 80) -> list[dict[str, A
                     "hwnd": int(hwnd),
                     "pid": int(pid.value),
                     "rect": [int(rect.left), int(rect.top), w, h],
-                    "minimized": bool(_user32.IsIconic(hwnd)),
+                    "minimized": minimized,
                 }
             )
         except Exception:
@@ -710,114 +731,323 @@ def find_installed_app(query: str) -> Optional[tuple[str, str]]:
 
 
 _PROTECTED_PROCS = frozenset({
-    "explorer.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "lsass.exe",
-    "services.exe", "smss.exe", "svchost.exe", "dwm.exe", "system", "idle",
+    "csrss", "wininit", "winlogon", "lsass", "services", "smss", "svchost",
+    "dwm", "system", "idle", "csrss.exe", "wininit.exe", "winlogon.exe",
+    "lsass.exe", "services.exe", "smss.exe", "svchost.exe", "dwm.exe",
 })
+
+_PROTECTED_WINDOW_CLASSES = frozenset({
+    "progman", "workerw", "shell_traywnd", "shell_secondarytraywnd", "dv2controlhost",
+})
+
+_CLOSE_ALIAS_MAP: dict[str, tuple[str, ...]] = {
+    "blender": ("blender",),
+    "blender 3d": ("blender",),
+    "chrome": ("chrome", "google chrome"),
+    "google chrome": ("chrome", "google chrome"),
+    "edge": ("msedge", "microsoft edge", "edge"),
+    "microsoft edge": ("msedge", "microsoft edge", "edge"),
+    "firefox": ("firefox", "mozilla firefox"),
+    "brave": ("brave",),
+    "opera": ("opera",),
+    "vscode": ("code", "visual studio code"),
+    "vs code": ("code", "visual studio code"),
+    "visual studio code": ("code", "visual studio code"),
+    "code": ("code", "visual studio code"),
+    "visual studio": ("devenv", "visual studio"),
+    "notepad": ("notepad",),
+    "catatan": ("notepad",),
+    "calculator": ("calculatorapp", "calc", "calculator", "kalkulator"),
+    "kalkulator": ("calculatorapp", "calc", "calculator", "kalkulator"),
+    "paint": ("mspaint", "paint"),
+    "mspaint": ("mspaint", "paint"),
+    "word": ("winword", "microsoft word", "word"),
+    "microsoft word": ("winword", "microsoft word", "word"),
+    "excel": ("excel", "microsoft excel"),
+    "microsoft excel": ("excel", "microsoft excel"),
+    "powerpoint": ("powerpnt", "powerpoint", "power point"),
+    "ppt": ("powerpnt", "powerpoint"),
+    "outlook": ("olk", "outlook"),
+    "capcut": ("capcut",),
+    "cct": ("capcut",),
+    "photoshop": ("photoshop", "adobe photoshop"),
+    "premiere": ("adobe premiere pro", "premiere"),
+    "after effects": ("afterfx", "after effects"),
+    "obs": ("obs64", "obs32", "obs studio", "obs"),
+    "obs studio": ("obs64", "obs32", "obs studio", "obs"),
+    "whatsapp": ("whatsapp",),
+    "wa": ("whatsapp",),
+    "telegram": ("telegram",),
+    "discord": ("discord",),
+    "spotify": ("spotify",),
+    "zoom": ("zoom",),
+    "slack": ("slack",),
+    "notion": ("notion",),
+    "figma": ("figma",),
+    "canva": ("canva",),
+    "vlc": ("vlc", "vlc media player"),
+    "steam": ("steam",),
+    "cmd": ("cmd", "command prompt"),
+    "command prompt": ("cmd", "command prompt"),
+    "powershell": ("powershell", "pwsh"),
+    "terminal": ("windowsterminal", "terminal"),
+    "windows terminal": ("windowsterminal", "terminal"),
+    "task manager": ("taskmgr", "task manager"),
+    "pengaturan": ("systemsettings", "settings", "pengaturan"),
+    "settings": ("systemsettings", "settings"),
+    "file explorer": ("explorer", "file explorer"),
+    "explorer": ("explorer", "file explorer"),
+    "android studio": ("studio64", "android studio"),
+    "cursor": ("cursor",),
+    "antigravity": ("antigravity",),
+    "chatgpt": ("chatgpt",),
+}
+
+_CLOSE_NOISE_WORDS = frozenset({
+    "aplikasi", "app", "apps", "program", "software", "jendela", "window", "windows",
+    "ini", "itu", "tersebut", "yang", "sedang", "lagi", "terbuka", "buka", "aktif",
+    "jalan", "berjalan", "di", "ke", "pada", "layar", "laptop", "desktop", "pc",
+    "komputer", "saya", "aku", "ku", "nya", "dong", "ya", "yah", "deh", "sih",
+    "aja", "saja", "sekarang", "now", "please", "tolong", "coba", "versi", "version",
+})
+
+_CLOSE_QUALIFIER_WORDS = frozenset({
+    "3d", "2d", "browser", "editor", "video", "foto", "photo", "music", "musik",
+    "player", "viewer", "lts", "pro", "plus", "free", "beta", "studio", "suite",
+    "microsoft", "adobe", "google", "mozilla", "app",
+})
+
+_ACTIVE_CLOSE_TARGETS = frozenset({
+    "jendela", "jendela ini", "jendela aktif", "aplikasi ini", "aplikasi aktif", "window",
+})
+
+
+def _get_process_stem(pid: int) -> str:
+    """Return lowercased executable stem (e.g. 'blender') for a Win32 PID."""
+    if not IS_WINDOWS or _kernel32 is None or pid <= 0:
+        return ""
+    if not hasattr(_kernel32, "QueryFullProcessImageNameW"):
+        return ""
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    handle = _kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(512)
+        size = _wintypes.DWORD(len(buf))
+        if _kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return Path(buf.value).stem.lower()
+    except Exception:
+        pass
+    finally:
+        try:
+            _kernel32.CloseHandle(handle)
+        except Exception:
+            pass
+    return ""
+
+
+def _get_window_class(hwnd: int) -> str:
+    if not IS_WINDOWS or _user32 is None or hwnd <= 0:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(128)
+        if _user32.GetClassNameW(_wt.HWND(hwnd), buf, len(buf)) > 0:
+            return buf.value.strip().lower()
+    except Exception:
+        pass
+    return ""
+
+
+def _extract_close_terms(target: str) -> tuple[str, tuple[str, ...], list[str], bool]:
+    """Return (normalized_core, alias_terms, fallback_tokens, is_active_only)."""
+    raw_low = " ".join(re.sub(r"[,.!?;:\"'“”]+", " ", str(target or "").lower()).split())
+    if raw_low in _ACTIVE_CLOSE_TARGETS:
+        return raw_low, (raw_low,), [], True
+    if raw_low in {"nova desktop", "nova"}:
+        return raw_low, (), [], False
+
+    # 1. Strip generic speech filler ("tutup aplikasi blender 3D ini yang terbuka" -> "blender 3d").
+    raw_tokens = re.findall(r"[a-z0-9+.#-]+", raw_low)
+    filtered = [t for t in raw_tokens if t not in _CLOSE_NOISE_WORDS]
+    if not filtered:
+        return "", (), [], False
+    joined = " ".join(filtered)
+
+    # 2. Check alias map before removing qualifiers ("visual studio code", "obs studio", "blender 3d").
+    if joined in _CLOSE_ALIAS_MAP:
+        return joined, _CLOSE_ALIAS_MAP[joined], [t for t in filtered if len(t) >= 3 and t not in _CLOSE_QUALIFIER_WORDS], False
+
+    # 3. Strip descriptive qualifiers ("blender 3d" -> "blender", "capcut video editor" -> "capcut").
+    core_tokens = [t for t in filtered if t not in _CLOSE_QUALIFIER_WORDS and not re.fullmatch(r"\d+(?:\.\d+)*", t)]
+    core = " ".join(core_tokens) if core_tokens else joined
+    if core in _CLOSE_ALIAS_MAP:
+        return core, _CLOSE_ALIAS_MAP[core], [t for t in core_tokens if len(t) >= 3], False
+
+    # 4. Also check contiguous bigrams/leading tokens against alias map ("google chrome browser").
+    terms: list[str] = [joined]
+    if core and core != joined:
+        terms.append(core)
+    for tok in core_tokens:
+        if tok in _CLOSE_ALIAS_MAP:
+            for a in _CLOSE_ALIAS_MAP[tok]:
+                if a not in terms:
+                    terms.append(a)
+    fallback = [t for t in core_tokens if len(t) >= 3]
+    if not fallback and filtered:
+        fallback = [t for t in filtered if len(t) >= 3]
+    return core, tuple(terms), fallback, False
+
+
+def _select_close_candidates(
+    target: str,
+    windows: list[dict[str, Any]],
+    *,
+    my_pid: int = 0,
+    ppid: int = 0,
+    front_hwnd: int = 0,
+    proc_lookup: Optional[Callable[[int], str]] = None,
+    class_lookup: Optional[Callable[[int], str]] = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Select matching windows in priority order: exe stem > title phrase > exe token > title word."""
+    core, terms, tokens, active_only = _extract_close_terms(target)
+    if not core:
+        return "", []
+    get_proc = proc_lookup or _get_process_stem
+    get_cls = class_lookup or _get_window_class
+    allow_nova = "nova" in core
+    raw_low = " ".join(str(target or "").lower().split())
+
+    safe_windows: list[tuple[dict[str, Any], str, str, str]] = []
+    proc_cache: dict[int, str] = {}
+    for win in windows:
+        hwnd = int(win.get("hwnd") or 0)
+        pid = int(win.get("pid") or 0)
+        title = str(win.get("title") or "").strip()
+        if not hwnd or not title or pid in (my_pid, ppid):
+            continue
+        t_low = title.lower()
+        if t_low == "program manager":
+            continue
+        if "nova desktop" in t_low and not allow_nova:
+            continue
+        if pid not in proc_cache:
+            proc_cache[pid] = str(get_proc(pid) or "").lower().removesuffix(".exe")
+        exe_stem = proc_cache[pid]
+        if exe_stem in _PROTECTED_PROCS:
+            continue
+        cls_low = str(get_cls(hwnd) or "").lower()
+        if cls_low in _PROTECTED_WINDOW_CLASSES:
+            continue
+        safe_windows.append((win, t_low, exe_stem, cls_low))
+
+    if active_only:
+        return core, [w for w, _t, _e, _c in safe_windows if int(w.get("hwnd") or 0) == front_hwnd]
+
+    term_set = {t.lower().removesuffix(".exe") for t in terms if len(t) >= 2}
+    # Priority 1: Exact executable stem match (never accidentally hits a browser tab titled e.g. "Blender tutorial").
+    p1: list[dict[str, Any]] = []
+    for win, t_low, exe_stem, cls_low in safe_windows:
+        if not exe_stem:
+            continue
+        if exe_stem == "explorer":
+            if "explorer" in term_set or "file explorer" in term_set or "file explorer" in raw_low:
+                if cls_low == "cabinetwclass" or "file explorer" in t_low:
+                    p1.append(win)
+            continue
+        if exe_stem in term_set:
+            p1.append(win)
+    if p1:
+        return core, p1
+
+    # Priority 2: Exact/alias substring in window title (covers UWP/web tabs like "WhatsApp - Brave").
+    p2 = [
+        win for win, t_low, exe_stem, cls_low in safe_windows
+        if (exe_stem != "explorer" or cls_low == "cabinetwclass" or "file explorer" in t_low)
+        and any(t in t_low for t in term_set if t != "explorer" or "file explorer" in t_low)
+    ]
+    if p2:
+        return core, p2
+
+    if not tokens:
+        return core, []
+
+    # Priority 3: Word/stem fallback on executable name (skip generic host wrappers) then title word-boundary.
+    _GENERIC_HOSTS = frozenset({"explorer", "applicationframehost", "rundll32", "dllhost", "conhost"})
+    token_res = [re.compile(rf"\b{re.escape(tok)}\b", re.IGNORECASE) for tok in tokens]
+    p3_exe = [
+        win for win, _t, exe_stem, _c in safe_windows
+        if exe_stem and exe_stem not in _GENERIC_HOSTS
+        and any(len(tok) >= 4 and (exe_stem == tok or exe_stem.startswith(tok)) for tok in tokens)
+    ]
+    if p3_exe:
+        return core, p3_exe
+
+    p3_title = [
+        win for win, t_low, exe_stem, cls_low in safe_windows
+        if (exe_stem != "explorer" or cls_low == "cabinetwclass" or "file explorer" in t_low)
+        and any(rx.search(t_low) for rx in token_res)
+    ]
+    return core, p3_title
 
 
 def close_app_windows(target: str) -> dict[str, Any]:
     """Gracefully close Windows app windows matching ``target`` (never kills OS shell/self)."""
     clean = " ".join(str(target or "").strip().split())
-    low = clean.lower()
-    if not low or len(low) < 2:
+    if not clean or len(clean) < 2:
         return {"ok": False, "message": "Nama aplikasi kosong."}
     if not IS_WINDOWS:
         return {"ok": False, "message": "Tutup aplikasi hanya tersedia di Windows."}
 
     import os as _os
     my_pid = _os.getpid()
-    alias_map = {
-        "chrome": ("chrome", "google chrome"),
-        "google chrome": ("chrome", "google chrome"),
-        "vscode": ("visual studio code", "code"),
-        "vs code": ("visual studio code", "code"),
-        "catatan": ("notepad",),
-        "kalkulator": ("calculator", "kalkulator"),
-        "wa": ("whatsapp",),
-        "chatgpt": ("chatgpt",),
-    }
-    terms = alias_map.get(low, (low,))
+    ppid = _os.getppid()
+    front = int(_user32.GetForegroundWindow() or 0)
+    core, candidates = _select_close_candidates(
+        clean,
+        list_windows(visible_only=True, limit=250),
+        my_pid=my_pid,
+        ppid=ppid,
+        front_hwnd=front,
+    )
     WM_CLOSE = 0x0010
     closed_titles: list[str] = []
-
-    for win in list_open_windows(limit=40):
-        title = str(win.get("title") or "")
+    for win in candidates:
         hwnd = int(win.get("hwnd") or 0)
-        pid = int(win.get("pid") or 0)
-        if not hwnd or pid == my_pid:
-            continue
-        t_low = title.lower()
-        # Never close Nova's own window or File Explorer taskbar shell inadvertently.
-        if "nova desktop" in t_low and "nova" not in low:
-            continue
-        if any(term in t_low for term in terms):
-            try:
-                ctypes.windll.user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
-                closed_titles.append(title)
-            except Exception:
+        title = str(win.get("title") or "")
+        try:
+            if not _user32.PostMessageW(_wt.HWND(hwnd), WM_CLOSE, 0, 0):
                 continue
+            closed_titles.append(title)
+        except Exception:
+            continue
 
     if closed_titles:
+        label = core.title() if core and core not in _ACTIVE_CLOSE_TARGETS else clean
         return {
             "ok": True,
             "target": clean,
+            "matched_app": core,
             "closed_count": len(closed_titles),
             "closed": closed_titles[:5],
-            "message": f"{clean} ({len(closed_titles)} jendela) sudah kututup.",
+            "message": f"Permintaan tutup dikirim ke {len(closed_titles)} jendela ({label}). Simpan perubahan jika diminta.",
         }
 
-    # Safe taskkill fallback for exact non-protected executable names (e.g., blender.exe, notepad.exe, chrome.exe).
-    exe_map = {
-        "blender": "blender.exe",
-        "notepad": "notepad.exe",
-        "catatan": "notepad.exe",
-        "chrome": "chrome.exe",
-        "google chrome": "chrome.exe",
-        "edge": "msedge.exe",
-        "microsoft edge": "msedge.exe",
-        "firefox": "firefox.exe",
-        "capcut": "CapCut.exe",
-        "discord": "Discord.exe",
-        "spotify": "Spotify.exe",
-        "whatsapp": "WhatsApp.exe",
-        "wa": "WhatsApp.exe",
-        "obs": "obs64.exe",
-        "figma": "Figma.exe",
-        "telegram": "Telegram.exe",
-        "steam": "steam.exe",
-        "calc": "CalculatorApp.exe",
-        "kalkulator": "CalculatorApp.exe",
-        "calculator": "CalculatorApp.exe",
-    }
-    exe = exe_map.get(low)
-    if not exe and re.fullmatch(r"[a-z0-9_.-]+\.exe", low):
-        exe = low
-    if exe and exe.lower() not in _PROTECTED_PROCS:
-        try:
-            proc = subprocess.run(
-                ["taskkill", "/IM", exe, "/T", "/F"],
-                capture_output=True,
-                text=True,
-                timeout=6,
-                creationflags=0x08000000,
-            )
-            if proc.returncode == 0:
-                return {
-                    "ok": True,
-                    "target": clean,
-                    "closed_count": 1,
-                    "closed": [exe],
-                    "message": f"{clean} sudah kututup.",
-                }
-        except Exception:
-            pass
+    if core in {"nova desktop", "nova"}:
+        return {"ok": False, "target": clean, "closed_count": 0, "message": "Nova Desktop tidak menutup dirinya sendiri lewat perintah ini agar koneksi tetap aktif."}
+
     return {"ok": False, "target": clean, "closed_count": 0, "message": f"Tidak menemukan jendela atau proses '{clean}' yang sedang berjalan."}
+
+
+_UNSAFE_CMD_META_RE = re.compile(r'[&|;`$<>%^!()\r\n\x00"]')
+_UNSAFE_URI_SCHEMES = ("javascript:", "vbscript:", "data:", "jscript:", "mhtml:", "file:")
+_SAFE_URI_PREFIXES = ("ms-settings:", "microsoft.windows.camera:", "whatsapp:", "mailto:")
 
 
 def open_target(target: str) -> bool:
     """Open a URL, existing file/folder, alias, or ANY installed Windows app."""
     clean = target.strip().strip('"\'')
-    if not clean or len(clean) > 600:
+    if not clean or len(clean) > 600 or any(ch in clean for ch in ("\r", "\n", "\x00")):
         return False
     low = " ".join(clean.lower().split())
     if low in ("file explorer", "explorer", "windows explorer", "berkas penjelajah", "file eksplorer", "eksplorer"):
@@ -827,9 +1057,14 @@ def open_target(target: str) -> bool:
         return bool(webbrowser.open(Path.home().as_uri()))
     clean = OPEN_APP_ALIASES.get(low, clean)
     low = " ".join(clean.lower().split())
+    if low.startswith(_UNSAFE_URI_SCHEMES):
+        return False
     if low.startswith(("http://", "https://", "www.")):
         if low.startswith("www."):
             clean = "https://" + clean
+        parsed = urlparse(clean)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            return False
         return bool(webbrowser.open(clean))
     if os.path.exists(clean):
         if IS_WINDOWS:
@@ -843,12 +1078,19 @@ def open_target(target: str) -> bool:
             matched = find_installed_app(clean)
             if matched is not None:
                 _name, app_id = matched
+                if not app_id or any(ch in app_id for ch in ("\r", "\n", "\x00")):
+                    return False
                 subprocess.Popen(
                     ["explorer.exe", f"shell:AppsFolder\\{app_id}"],
                     shell=False,
                     creationflags=0x08000000,
                 )
                 return True
+        if ":" in clean and not low.startswith(_SAFE_URI_PREFIXES):
+            return False
+        # Prevent cmd.exe command-injection metacharacters before invoking `cmd /c start`.
+        if _UNSAFE_CMD_META_RE.search(clean):
+            return False
         subprocess.Popen(
             ["cmd", "/c", "start", "", clean],
             shell=False,

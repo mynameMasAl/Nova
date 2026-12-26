@@ -21,6 +21,7 @@ class LiveVoice {
   RTCDataChannel? _events;
   MediaStream? _mic;
   bool _closed = false;
+  bool connectionFailed = false;
   Timer? _connectTimer;
 
   Future<void> start() async {
@@ -49,6 +50,7 @@ class LiveVoice {
         } else if (state ==
                 RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
             state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
+          connectionFailed = true;
           onEnd('Sambungan Live terputus.');
         }
       };
@@ -119,12 +121,16 @@ class LiveVoice {
           .timeout(const Duration(seconds: 20));
       if (_closed) return;
       _connectTimer = Timer(const Duration(seconds: 15), () {
-        if (!_closed) onEnd('Koneksi audio Live terlalu lama.');
+        if (!_closed) {
+          connectionFailed = true;
+          onEnd('Koneksi audio Live terlalu lama.');
+        }
       });
       await peer.setRemoteDescription(
         RTCSessionDescription(result.data['answer_sdp'] as String, 'answer'),
       );
     } on FunctionException catch (error) {
+      connectionFailed = true;
       if (!_closed) {
         onEnd(
           error.status == 429
@@ -133,6 +139,7 @@ class LiveVoice {
         );
       }
     } catch (_) {
+      connectionFailed = true;
       if (!_closed) {
         onEnd('Live gagal tersambung. Periksa mikrofon, akun, dan jaringan.');
       }

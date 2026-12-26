@@ -154,7 +154,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 permRow(
                   iconKey: 'eye',
                   title: 'Tampil di atas aplikasi lain',
-                  subtitle: 'Wajib agar Nova Pill melayang saat keluar aplikasi',
+                  subtitle: 'Jika diblokir Android, buka Info aplikasi Nova → menu ⋮ → Izinkan setelan terbatas (jika tersedia), lalu aktifkan Tampil di atas aplikasi lain.',
                   granted: ctrl.overlayGranted,
                   onGrant: ctrl.requestOverlayPermission,
                 ),

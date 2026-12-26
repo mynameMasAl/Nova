@@ -859,6 +859,7 @@ class _LiquidSegmentedSliderState<T> extends State<LiquidSegmentedSlider<T>>
   void initState() {
     super.initState();
     _currentPos = _selectedIndex.toDouble();
+    _lastTarget = _currentPos;
     _posAnim = AlwaysStoppedAnimation<double>(_currentPos);
   }
 
@@ -870,7 +871,13 @@ class _LiquidSegmentedSliderState<T> extends State<LiquidSegmentedSlider<T>>
     }
   }
 
+  double _lastTarget = 0.0;
+
   void _animateTo(double target) {
+    if ((_lastTarget - target).abs() < 0.001 && _animCtrl.isAnimating) {
+      return;
+    }
+    _lastTarget = target;
     _posAnim = Tween<double>(begin: _currentPos, end: target).animate(
       CurvedAnimation(parent: _animCtrl, curve: Curves.easeOutBack),
     );
@@ -960,7 +967,7 @@ class _LiquidSegmentedSliderState<T> extends State<LiquidSegmentedSlider<T>>
                           duration: const Duration(milliseconds: 140),
                           child: Container(
                             decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(17.5),
+                              borderRadius: BorderRadius.circular(17.0),
                               color: NovaPalette.accentSolid,
                               border: Border.all(
                                 color: const Color(0x66FFFFFF),
@@ -977,6 +984,7 @@ class _LiquidSegmentedSliderState<T> extends State<LiquidSegmentedSlider<T>>
                         ),
                       ),
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           for (int i = 0; i < count; i++)
                             Expanded(
@@ -1005,6 +1013,9 @@ class _LiquidSegmentedSliderState<T> extends State<LiquidSegmentedSlider<T>>
                                     ),
                                     child: Text(
                                       widget.labelBuilder(widget.options[i]),
+                                      textAlign: TextAlign.center,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
                                 ),

@@ -3,7 +3,8 @@
 OS-level permissions (Windows microphone privacy, UAC consent) can only be granted
 or answered by Alvin himself; Nova never clicks UAC prompts or changes OS privacy
 settings silently. This store only records in-app grants that Alvin approves via
-the Nova Pill / Settings (screen capture and input control default to off).
+the Nova Pill / Settings (all three default to on in full desktop mode and can
+be revoked at any time).
 """
 
 from __future__ import annotations

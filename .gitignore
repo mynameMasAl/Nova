@@ -48,6 +48,7 @@ release/*.aab
 release/*.sha1
 release/*.zip
 release/nova-desktop-package/
+release/nova-desktop-windows/
 
 # Supabase CLI temporary files
 supabase/.temp/

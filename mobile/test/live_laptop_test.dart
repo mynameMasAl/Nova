@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/services/live_laptop.dart';
 
@@ -5,6 +7,7 @@ class FakeStore implements LaptopStore {
   int sent = 0;
   int decisions = 0;
   bool connected = true;
+  StreamController<LaptopMap>? pushCtrl;
   LaptopMap row = {
     'status': 'done',
     'result': {'reply': 'Selesai'},
@@ -23,6 +26,9 @@ class FakeStore implements LaptopStore {
     decisions++;
     row = {'status': accept ? 'done' : 'cancelled'};
   }
+
+  @override
+  Stream<LaptopMap>? watch(String id) => pushCtrl?.stream;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -75,6 +81,27 @@ void main() {
     await live.decide(false);
     expect((await pending)?['result']['status'], 'cancelled');
     expect(store.decisions, 1);
+    live.close();
+  });
+
+  test('Realtime push finishes watch immediately without waiting for poll timer', () async {
+    final ctrl = StreamController<LaptopMap>.broadcast();
+    final store = FakeStore()
+      ..pushCtrl = ctrl
+      ..row = {'status': 'queued'};
+    final live = LiveLaptop(store, () {});
+    final sw = Stopwatch()..start();
+    final pending = live.handle(call('rt-1'));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    ctrl.add({
+      'status': 'done',
+      'result': {'reply': 'Notepad siap'},
+    });
+    final answer = await pending;
+    sw.stop();
+    expect(answer?['result']['message'], 'Notepad siap');
+    expect(sw.elapsedMilliseconds, lessThan(500));
+    await ctrl.close();
     live.close();
   });
 }

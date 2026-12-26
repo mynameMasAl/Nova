@@ -8,6 +8,7 @@ from typing import Any, Optional
 import httpx
 
 from ..agent.approval import ToolRisk
+from ..agent.prompts import wrap_untrusted_data
 from ..config import NovaSettings, get_settings
 from ..db.repositories import NovaRepository
 from .base import NovaTool
@@ -74,7 +75,15 @@ class WhatsAppTasksTool(NovaTool):
     async def execute(self, arguments: dict[str, Any], *, user_id: str) -> dict[str, Any]:
         limit = max(1, min(30, int(arguments.get("limit", 10))))
         tasks = [t for t in self.repo.list_tasks() if t.get("origin") == "whatsapp"][:limit]
-        return {"ok": True, "tasks": tasks}
+        fenced = [
+            {
+                **t,
+                "title": wrap_untrusted_data("whatsapp", str(t.get("title") or "")),
+                "detail": wrap_untrusted_data("whatsapp", str(t.get("detail") or "")),
+            }
+            for t in tasks
+        ]
+        return {"ok": True, "tasks": fenced}
 
 
 class WhatsAppSendTool(NovaTool):
@@ -112,6 +121,15 @@ class WhatsAppSendTool(NovaTool):
             return {
                 "ok": False,
                 "message": "Phone Number ID Meta atau Custom Gateway URL WhatsApp belum diisi di Pengaturan.",
+            }
+        url_low = url.lower()
+        if not (
+            url_low.startswith("https://")
+            or url_low.startswith(("http://127.0.0.1", "http://localhost"))
+        ):
+            return {
+                "ok": False,
+                "message": "Custom Gateway URL WhatsApp harus memakai HTTPS (atau HTTP loopback lokal).",
             }
         payload: dict[str, Any] = (
             {"target": to_num, "message": text}

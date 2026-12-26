@@ -515,7 +515,11 @@ def test_qt_pill_customization_prefs_and_live_view(tmp_path: Path) -> None:
     assert svc.repo.local.get_pref("pill_auto_shrink") is True
 
     assert win.pill._style_name == "Ringkas"
-    assert win.pill.waveform.isVisible() and not win.pill.stop_btn.isVisible()
+    from PySide6.QtCore import Qt
+    win._sync_foreground_pill(Qt.ApplicationState.ApplicationActive)
+    assert not win.pill.isVisible()
+    win._sync_foreground_pill(Qt.ApplicationState.ApplicationInactive)
+    assert win.pill.isVisible() and win.pill.waveform.isVisible() and not win.pill.stop_btn.isVisible()
     assert win.pill._accent_name == "Langit"
     assert win.pill._size_name == "Besar"
     assert abs(win.pill._opacity - 0.7) < 0.01

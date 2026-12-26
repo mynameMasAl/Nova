@@ -338,6 +338,8 @@ class _CachedAudio {
 /// 3. On-device [FlutterTts] only as an offline emergency fallback, tuned to
 ///    match male/female pitch and active language (`id-ID` / `en-US` / `en-GB`).
 class NovaSpeechService {
+  int _epoch = 0;
+  Completer<void>? _playing;
   static const String defaultVoiceId = 'jarvis_ardi';
   static const int _maxCacheEntries = 20;
 
@@ -368,8 +370,9 @@ class NovaSpeechService {
   }) async {
     final String clean = text.trim();
     if (clean.isEmpty || _disposed) return 'none';
-    await stop();
-    if (_disposed) return 'none';
+    final int epoch = ++_epoch;
+    await _stopPlaybackOnly();
+    if (_disposed || epoch != _epoch) return 'none';
 
     final NovaVoiceProfile chosen = profile ??
         (voiceName.isNotEmpty
@@ -390,7 +393,7 @@ class NovaSpeechService {
     final _CachedAudio? cached = _cache.remove(cacheKey);
     if (cached != null) {
       _cache[cacheKey] = cached;
-      final bool played = await _playBytes(cached.bytes, cached.ext, clean);
+      final bool played = await _playBytes(cached.bytes, cached.ext, clean, epoch);
       if (played) {
         lastProvider = cached.provider;
         return cached.provider;
@@ -404,10 +407,11 @@ class NovaSpeechService {
         voice: target.voice,
         rate: target.rate,
         pitch: target.pitch,
+        timeout: Duration(seconds: clean.length <= 200 ? 7 : 12),
       );
-      if (mp3.isNotEmpty && !_disposed) {
+      if (mp3.isNotEmpty && !_disposed && epoch == _epoch) {
         _remember(cacheKey, _CachedAudio(mp3, 'mp3', 'edge-tts'));
-        final bool played = await _playBytes(mp3, 'mp3', clean);
+        final bool played = await _playBytes(mp3, 'mp3', clean, epoch);
         if (played) {
           lastProvider = 'edge-tts';
           return 'edge-tts';
@@ -417,7 +421,7 @@ class NovaSpeechService {
       lastError = 'Edge TTS: $err';
     }
 
-    if (_disposed) return 'none';
+    if (_disposed || epoch != _epoch) return 'none';
 
     // 2. Gemini TTS via Supabase ai-proxy (uses matching male/female preset).
     if (db != null && db.auth.currentSession != null) {
@@ -426,9 +430,9 @@ class NovaSpeechService {
         text: clean,
         voiceName: chosen.geminiVoice,
       );
-      if (wav != null && wav.isNotEmpty && !_disposed) {
+      if (wav != null && wav.isNotEmpty && !_disposed && epoch == _epoch) {
         _remember(cacheKey, _CachedAudio(wav, 'wav', 'gemini-tts'));
-        final bool played = await _playBytes(wav, 'wav', clean);
+        final bool played = await _playBytes(wav, 'wav', clean, epoch);
         if (played) {
           lastProvider = 'gemini-tts';
           return 'gemini-tts';
@@ -436,11 +440,12 @@ class NovaSpeechService {
       }
     }
 
-    if (_disposed) return 'none';
+    if (_disposed || epoch != _epoch) return 'none';
 
     // 3. Offline on-device TTS fallback tuned to profile pitch/rate & language.
     await _speakDevice(
       clean,
+      epoch: epoch,
       localLang: target.localLang,
       pitch: chosen.localPitch,
       speed: speed,
@@ -456,7 +461,7 @@ class NovaSpeechService {
     }
   }
 
-  Future<bool> _playBytes(Uint8List bytes, String ext, String text) async {
+  Future<bool> _playBytes(Uint8List bytes, String ext, String text, int epoch) async {
     final Duration limit = Duration(
       seconds: (text.length / 8).ceil().clamp(10, 120),
     );
@@ -466,8 +471,8 @@ class NovaSpeechService {
         '${Directory.systemTemp.path}${Platform.pathSeparator}nova_tts_$_tempSlot.$ext',
       );
       await file.writeAsBytes(bytes, flush: true);
-      if (_disposed) return false;
-      final Completer<void> done = Completer<void>();
+      if (_disposed || epoch != _epoch) return false;
+      final Completer<void> done = _playing = Completer<void>();
       final StreamSubscription<void> sub = _player.onPlayerComplete.listen((_) {
         if (!done.isCompleted) done.complete();
       });
@@ -479,8 +484,9 @@ class NovaSpeechService {
         await sub.cancel();
       }
     } catch (_) {
+      if (epoch != _epoch) return false;
       try {
-        final Completer<void> done = Completer<void>();
+        final Completer<void> done = _playing = Completer<void>();
         final StreamSubscription<void> sub =
             _player.onPlayerComplete.listen((_) {
           if (!done.isCompleted) done.complete();
@@ -515,7 +521,7 @@ class NovaSpeechService {
             'ai-proxy',
             body: {'action': 'tts', 'text': text, 'voice_name': voiceName},
           )
-          .timeout(const Duration(seconds: 22));
+          .timeout(const Duration(seconds: 12));
       final dynamic data = resp.data;
       if (data is! Map) return null;
       final String b64 = (data['audio_base64'] ?? '').toString().trim();
@@ -531,6 +537,7 @@ class NovaSpeechService {
 
   Future<void> _speakDevice(
     String text, {
+    required int epoch,
     required String localLang,
     required double pitch,
     required NovaSpeechRate speed,
@@ -540,17 +547,25 @@ class NovaSpeechService {
       await _deviceTts.setSpeechRate(speed.deviceRate);
       await _deviceTts.setPitch(pitch);
       await _deviceTts.awaitSpeakCompletion(true);
-      await _deviceTts.speak(text);
+      if (epoch == _epoch) await _deviceTts.speak(text);
     } catch (_) {}
   }
 
-  Future<void> stop() async {
+  Future<void> _stopPlaybackOnly() async {
+    final playing = _playing;
+    _playing = null;
+    if (playing != null && !playing.isCompleted) playing.complete();
     try {
       await _player.stop();
     } catch (_) {}
     try {
       await _deviceTts.stop();
     } catch (_) {}
+  }
+
+  Future<void> stop() async {
+    _epoch++;
+    await _stopPlaybackOnly();
   }
 
   Future<void> dispose() async {

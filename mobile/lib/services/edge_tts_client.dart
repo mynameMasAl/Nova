@@ -514,27 +514,59 @@ class EdgeTtsClient {
   }
 
   /// Synthesizes [text] into MP3 bytes using free Microsoft Edge Neural TTS.
+  ///
+  /// Retries once with a fresh WebSocket when Microsoft's Edge speech backend
+  /// drops a turn with empty audio (`0 B`) or a transient socket error.
   static Future<Uint8List> synthesize({
     required String text,
     required String voice,
     String rate = '+0%',
     String pitch = '+0Hz',
     String volume = '+0%',
-    Duration timeout = const Duration(seconds: 12),
+    Duration timeout = const Duration(seconds: 7),
+    int maxAttempts = 2,
   }) async {
     final List<String> chunks = splitTextByByteLength(text);
     if (chunks.isEmpty) return Uint8List(0);
 
+    final int attempts = maxAttempts.clamp(1, 3);
     final BytesBuilder out = BytesBuilder(copy: false);
     for (final String chunk in chunks) {
-      final Uint8List bytes = await _synthesizeChunk(
-        escapedText: escapeXml(chunk),
-        voice: voice,
-        rate: rate,
-        pitch: pitch,
-        volume: volume,
-        timeout: timeout,
-      );
+      final String escaped = escapeXml(chunk);
+      Object? lastError;
+      StackTrace? lastStack;
+      Uint8List? bytes;
+      for (int attempt = 1; attempt <= attempts; attempt++) {
+        try {
+          bytes = await _synthesizeChunk(
+            escapedText: escaped,
+            voice: voice,
+            rate: rate,
+            pitch: pitch,
+            volume: volume,
+            timeout: timeout,
+          );
+          break;
+        } on WebSocketException catch (err, st) {
+          lastError = err;
+          lastStack = st;
+        } on TimeoutException catch (err, st) {
+          lastError = err;
+          lastStack = st;
+        } on SocketException catch (err, st) {
+          lastError = err;
+          lastStack = st;
+        }
+        if (attempt < attempts) {
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+      }
+      if (bytes == null || bytes.isEmpty) {
+        if (lastError != null && lastStack != null) {
+          Error.throwWithStackTrace(lastError, lastStack);
+        }
+        throw const WebSocketException('Edge TTS tidak mengembalikan audio.');
+      }
       out.add(bytes);
     }
     return out.takeBytes();

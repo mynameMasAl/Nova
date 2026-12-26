@@ -5,6 +5,7 @@ import 'package:nova_mobile/screens/main_shell.dart';
 import 'package:nova_mobile/screens/masuk_screen.dart';
 import 'package:nova_mobile/screens/proposal_review_screen.dart';
 import 'package:nova_mobile/screens/voice_assistant_screen.dart';
+import 'package:nova_mobile/services/briefing_service.dart';
 import 'package:nova_mobile/state/nova_controller.dart';
 import 'package:nova_mobile/theme/nova_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -28,8 +29,48 @@ void main() {
     expect(NovaController.isRemoteDesktopCommand('Buka Notepad di laptop'), isTrue);
     expect(NovaController.isRemoteDesktopCommand('Buka WhatsApp'), isTrue);
     expect(NovaController.isRemoteDesktopCommand('Cek status laptop'), isTrue);
+    expect(NovaController.isRemoteDesktopCommand('Tolong gulir ke bawah'), isTrue);
+    expect(NovaController.isRemoteDesktopCommand('Tampilkan kalender di Windows'), isTrue);
     expect(NovaController.isRemoteDesktopCommand('Lihat layar sekarang'), isTrue);
     expect(NovaController.isRemoteDesktopCommand('Halo, apa kabar hari ini?'), isFalse);
+  });
+
+  test('normalizeSpokenTranscript memperbaiki salah dengar CCT menjadi CapCut', () {
+    expect(NovaController.normalizeSpokenTranscript('buka CCT'), 'buka CapCut');
+    expect(NovaController.normalizeSpokenTranscript('Buka cat Cut di laptop'), 'Buka CapCut di laptop');
+    expect(NovaController.normalizeSpokenTranscript('buka CCPD'), 'buka ChatGPT');
+    expect(NovaController.normalizeSpokenTranscript('cek kamera cctv'), 'cek kamera cctv');
+    expect(NovaController.normalizeSpokenTranscript('buka cap card'), 'buka CapCut');
+  });
+
+  test('isVoiceInterruptMatch mencegah self-interrupt namun menerima perintah sela', () {
+    expect(
+      NovaController.isVoiceInterruptMatch('Nova stop', spokenText: 'berhenti sebentar'),
+      isTrue,
+    );
+    expect(
+      NovaController.isVoiceInterruptMatch('berhenti', spokenText: 'Saya akan berhenti sebentar'),
+      isFalse,
+    );
+    expect(
+      NovaController.isVoiceInterruptMatch('sebentar', spokenText: 'Halo Alvin'),
+      isFalse,
+    );
+    expect(
+      NovaController.isVoiceInterruptMatch('diam', spokenText: 'Notepad sudah kubuka'),
+      isTrue,
+    );
+  });
+
+  test('BriefingService tidak lagi memakai feed Antara News yang gagal TLS', () {
+    expect(
+      BriefingService.feeds.any((f) => f.url.contains('antaranews.com')),
+      isFalse,
+    );
+    expect(
+      BriefingService.feeds.any((f) => f.url.contains('republika.co.id')),
+      isTrue,
+    );
   });
 
   testWidgets('render MasukScreen Figma Liquid Glass tanpa overflow', (
@@ -160,4 +201,19 @@ void main() {
       expect(find.text('Simpan perubahan'), findsOneWidget);
     },
   );
+
+  test('normalizeSpokenTranscript dan isRemoteDesktopCommand dukung varian tutup/blender', () {
+    expect(NovaController.normalizeSpokenTranscript('Tutup blander 3d'), 'Tutup Blender 3d');
+    expect(NovaController.normalizeSpokenTranscript('Buka CCT ini'), 'Buka CapCut ini');
+    expect(NovaController.isRemoteDesktopCommand('Tutup aplikasi blender 3D ini'), isTrue);
+    expect(NovaController.isRemoteDesktopCommand('tutupin blender 3d'), isTrue);
+    expect(NovaController.isRemoteDesktopCommand('matikan blander'), isTrue);
+    expect(NovaController.isRemoteDesktopCommand('keluar dari capcut'), isTrue);
+    expect(NovaController.isRemoteDesktopCommand('hentikan blender'), isTrue);
+    expect(NovaController.isRemoteDesktopCommand('blender 3d tolong ditutup dong'), isTrue);
+    expect(NovaController.isRemoteDesktopCommand('aplikasi chrome nya mau saya tutup'), isTrue);
+    expect(NovaController.isRemoteDesktopCommand('saya pengen buka capcut'), isTrue);
+    expect(NovaController.isRemoteDesktopCommand('jangan tutup blender'), isFalse);
+    expect(NovaController.isRemoteDesktopCommand('cara nutup blender gimana?'), isFalse);
+  });
 }

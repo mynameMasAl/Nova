@@ -51,7 +51,12 @@ async function getServerSecret(name: string): Promise<string> {
 function jsonResp(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
     status,
-    headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    headers: {
+      ...CORS_HEADERS,
+      "Content-Type": "application/json",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store",
+    },
   });
 }
 
@@ -371,9 +376,21 @@ Deno.serve(async (req: Request) => {
     const systemPrompt = String(body.system_prompt ?? "");
     const messages = Array.isArray(body.messages) ? (body.messages as Array<{ role: string; content: string }>) : [];
     const toolsSchema = Array.isArray(body.tools_schema) ? (body.tools_schema as ToolDef[]) : [];
+    if (
+      systemPrompt.length > 20000 ||
+      messages.length > 40 ||
+      JSON.stringify(messages).length > 80000 ||
+      JSON.stringify(toolsSchema).length > 40000
+    ) {
+      return jsonResp({ error: "Payload chat melebihi batas ukuran." }, 413);
+    }
     const preferPro = Boolean(body.prefer_pro ?? false);
     const preferredProvider = String(body.preferred_provider ?? "deepseek");
-    const modelName = String(body.model ?? (preferPro ? "deepseek-reasoner" : "deepseek-chat"));
+    const requestedModel = String(body.model ?? "");
+    const allowedDeepSeekModels = new Set(["deepseek-chat", "deepseek-reasoner"]);
+    const modelName = allowedDeepSeekModels.has(requestedModel)
+      ? requestedModel
+      : (preferPro ? "deepseek-reasoner" : "deepseek-chat");
 
     if (deepseekKey && preferredProvider !== "gemini") {
       try {
@@ -407,6 +424,9 @@ Deno.serve(async (req: Request) => {
     if (!imageBase64) {
       return jsonResp({ error: "image_base64 wajib diisi." }, 400);
     }
+    if (imageBase64.length > 8_000_000 || question.length > 2000) {
+      return jsonResp({ error: "Payload vision melebihi batas ukuran." }, 413);
+    }
     try {
       const data = await postGemini(geminiKey, "gemini-2.5-flash", {
         contents: [
@@ -439,6 +459,9 @@ Deno.serve(async (req: Request) => {
     const voiceName = String(body.voice_name ?? "Orus");
     if (!text) {
       return jsonResp({ error: "text wajib diisi." }, 400);
+    }
+    if (text.length > 5000) {
+      return jsonResp({ error: "Teks TTS melebihi batas 5.000 karakter." }, 413);
     }
     try {
       const data = await postGemini(geminiKey, "gemini-2.5-flash-preview-tts", {

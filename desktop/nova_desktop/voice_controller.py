@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from time import perf_counter
 from typing import Any, Optional
 
 from PySide6.QtCore import QObject, Signal
@@ -263,7 +264,9 @@ class VoiceAgentCoordinator(QObject):
         try:
             lang_pref = str(self.svc.repo.local.get_pref("voice_language", "Otomatis")).lower()
             stt_lang = "en" if ("inggris" in lang_pref or "english" in lang_pref) and "otomatis" not in lang_pref else "id"
+            started = perf_counter()
             stt_res = self.svc.stt.transcribe_bytes(wav_bytes, language=stt_lang)
+            logger.info("STT selesai dalam %.0f ms", (perf_counter() - started) * 1000)
         except Exception as exc:
             logger.exception("STT gagal: %s", exc)
             self._set_state("error", f"STT gagal: {exc}")
@@ -287,12 +290,19 @@ class VoiceAgentCoordinator(QObject):
         self._run_text_pipeline(text, turn_id)
 
     def _run_text_pipeline(self, text: str, turn_id: Optional[int] = None) -> None:
+        if turn_id is not None and turn_id != self._turn_seq:
+            return
+        if text.strip().lower().strip(".,!?") in {"stop", "nova stop", "stop nova", "berhenti", "nova berhenti"}:
+            self.emergency_stop()
+            return
         if turn_id is None:
             self._turn_seq += 1
             turn_id = self._turn_seq
         self._set_state("thinking", text)
         try:
+            started = perf_counter()
             turn = asyncio.run(self.svc.agent_loop.run(text))
+            logger.info("Pemrosesan perintah (%s) selesai dalam %.0f ms", turn.provider, (perf_counter() - started) * 1000)
         except Exception as exc:
             if turn_id != self._turn_seq:
                 return

@@ -767,8 +767,20 @@ class NovaController extends ChangeNotifier {
     }
   }
 
+  RealtimeChannel? _jobsRtChannel;
+  String? _jobsRtUid;
+  bool _jobsRtSubscribed = false;
+  Completer<bool>? _jobsRtReady;
+  final Map<String, void Function(Map<String, dynamic>)> _pendingJobListeners =
+      {};
+
   void startPolling() {
     _pollTimer?.cancel();
+    final db = _client;
+    final uid = db?.auth.currentUser?.id;
+    if (db != null && uid != null && db.auth.currentSession != null) {
+      unawaited(_ensureJobsRealtimeSubscribed(db, uid));
+    }
     refreshAll();
     _pollTimer = Timer.periodic(
       const Duration(seconds: 12),
@@ -779,6 +791,82 @@ class NovaController extends ChangeNotifier {
   void stopPolling() {
     _pollTimer?.cancel();
     _pollTimer = null;
+    _detachJobsRealtime();
+  }
+
+  void _detachJobsRealtime() {
+    final ch = _jobsRtChannel;
+    _jobsRtChannel = null;
+    _jobsRtUid = null;
+    _jobsRtSubscribed = false;
+    final ready = _jobsRtReady;
+    _jobsRtReady = null;
+    if (ready != null && !ready.isCompleted) ready.complete(false);
+    final db = _client;
+    if (ch != null && db != null) {
+      unawaited(db.removeChannel(ch));
+    }
+  }
+
+  Future<bool> _ensureJobsRealtimeSubscribed(
+    SupabaseClient db,
+    String uid, {
+    Duration waitTimeout = const Duration(milliseconds: 900),
+  }) async {
+    if (_disposed) return false;
+    if (_jobsRtChannel != null && _jobsRtUid == uid && _jobsRtSubscribed) {
+      return true;
+    }
+    if (_jobsRtChannel != null &&
+        (_jobsRtUid != uid ||
+            (_jobsRtReady != null && _jobsRtReady!.isCompleted && !_jobsRtSubscribed))) {
+      _detachJobsRealtime();
+    }
+    if (_jobsRtChannel == null) {
+      final Completer<bool> ready = Completer<bool>();
+      _jobsRtReady = ready;
+      _jobsRtUid = uid;
+      _jobsRtSubscribed = false;
+      final RealtimeChannel ch = db
+          .channel('mobile-live-jobs-$uid')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.update,
+            schema: 'public',
+            table: 'jobs',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'user_id',
+              value: uid,
+            ),
+            callback: (payload) {
+              final row = Map<String, dynamic>.from(payload.newRecord);
+              if (row['user_id'] != uid) return;
+              final String id = (row['id'] ?? '').toString();
+              final listener = _pendingJobListeners[id];
+              if (listener != null) listener(row);
+            },
+          );
+      _jobsRtChannel = ch;
+      ch.subscribe((status, error) {
+        if (!identical(_jobsRtChannel, ch)) return;
+        if (status == RealtimeSubscribeStatus.subscribed) {
+          _jobsRtSubscribed = true;
+          if (!ready.isCompleted) ready.complete(true);
+        } else if (status == RealtimeSubscribeStatus.channelError ||
+            status == RealtimeSubscribeStatus.closed ||
+            status == RealtimeSubscribeStatus.timedOut) {
+          _jobsRtSubscribed = false;
+          if (!ready.isCompleted) ready.complete(false);
+        }
+      });
+    }
+    final Completer<bool>? ready = _jobsRtReady;
+    if (ready == null) return _jobsRtSubscribed;
+    try {
+      return await ready.future.timeout(waitTimeout, onTimeout: () => false);
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
@@ -1501,7 +1589,76 @@ class NovaController extends ChangeNotifier {
     }
   }
 
+  bool voiceInterruptEnabled = false;
+  int _speechWatch = 0;
+  String _activeSpeechText = '';
+  Completer<void>? _remoteWaitCancel;
+
+  /// Matches intentional voice interrupt phrases while guarding against
+  /// Nova interrupting itself on words contained in its own spoken reply.
+  static bool isVoiceInterruptMatch(String words, {String spokenText = ''}) {
+    final String low = words.toLowerCase().trim();
+    if (low.isEmpty) return false;
+    if (RegExp(r'\bnova[, ]+(?:stop|berhenti|diam|tunggu)\b').hasMatch(low)) {
+      return true;
+    }
+    final Match? bare = RegExp(r'\b(stop|berhenti|diam)\b').firstMatch(low);
+    if (bare == null) return false;
+    final String hit = bare.group(1)!;
+    if (spokenText.isNotEmpty && spokenText.toLowerCase().contains(hit)) {
+      return false;
+    }
+    return true;
+  }
+
+  void _cancelPendingRemoteWait() {
+    final c = _remoteWaitCancel;
+    _remoteWaitCancel = null;
+    if (c != null && !c.isCompleted) c.complete();
+  }
+
+  Future<void> interruptAnswer() async {
+    _voiceTurnSeq++;
+    _speechWatch++;
+    _activeSpeechText = '';
+    _cancelPendingRemoteWait();
+    await _speech.stop();
+    await _stopNativeSpeech();
+    if (!_disposed) {
+      _pillState = NovaPillVisualState.idle;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _listenForInterrupt(int watch) async {
+    int emptyAttempts = 0;
+    while (!_disposed &&
+        voiceInterruptEnabled &&
+        watch == _speechWatch &&
+        emptyAttempts < 3) {
+      try {
+        final words = await _voiceChannel.invokeMethod<String>('listen');
+        if (watch != _speechWatch) return;
+        if (words != null &&
+            isVoiceInterruptMatch(words, spokenText: _activeSpeechText)) {
+          await interruptAnswer();
+          return;
+        }
+        emptyAttempts++;
+      } catch (_) {
+        return;
+      }
+      if (emptyAttempts < 3 && watch == _speechWatch) {
+        await Future<void>.delayed(const Duration(milliseconds: 650));
+      }
+    }
+  }
+
   Future<void> speakText(String text) async {
+    final watch = ++_speechWatch;
+    _activeSpeechText = text.toLowerCase();
+    final monitoring = voiceInterruptEnabled && !_voiceListening;
+    if (monitoring) unawaited(_listenForInterrupt(watch));
     try {
       final String mode = voiceLanguageMode;
       final String provider = await _speech.speak(
@@ -1517,6 +1674,14 @@ class NovaController extends ChangeNotifier {
       if (!_disposed) notifyListeners();
     } catch (err) {
       _lastTtsError = '$err';
+    } finally {
+      if (watch == _speechWatch) {
+        _activeSpeechText = '';
+        if (monitoring) {
+          _speechWatch++;
+          await _stopNativeSpeech();
+        }
+      }
     }
   }
 
@@ -1582,14 +1747,16 @@ class NovaController extends ChangeNotifier {
   /// Cancels native speech recognition (pill stop button / mic toggle).
   Future<void> stopListening() async {
     if (_disposed) return;
-    final bool wasListening = _voiceListening;
+    _speechWatch++;
+    _voiceTurnSeq++;
+    _activeSpeechText = '';
+    _cancelPendingRemoteWait();
+    await _speech.stop();
     _voiceListening = false;
     voiceLevel.value = 0;
     _cancelPillTimers();
-    if (wasListening) {
-      await _stopNativeSpeech();
-      if (_disposed) return;
-    }
+    await _stopNativeSpeech();
+    if (_disposed) return;
     _pillAnswerText = '';
     if (_pillState != NovaPillVisualState.idle) {
       _pillState = NovaPillVisualState.idle;
@@ -1597,30 +1764,69 @@ class NovaController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Detects phrases meant to control the Windows PC directly (vs plain Q&A).
-  static bool isRemoteDesktopCommand(String text) {
-    final String low = text.toLowerCase().trim();
-    if (low.isEmpty) return false;
-    if (RegExp(r'\b(di\s+laptop|di\s+pc|di\s+desktop|ke\s+laptop|ke\s+pc)\b')
-        .hasMatch(low)) {
-      return true;
-    }
-    if (RegExp(
-      r'^(?:(?:oke|ok|sekarang|kamu|nova|tolong|coba|please|langsung|bisa|bantu)[\s,]+)*'
-      r'(?:buka(?:kan)?|open|tutup|close|kontrol\s+layar|lihat\s+layar|cek\s+layar|'
-      r'status\s+laptop|cek\s+status\s+laptop|jam\s+laptop|cek\s+jam\s+laptop|'
-      r'jalankan|launch|start|klik|ketik|tekan|scroll|geser|periksa\s+layar|rapikan|screenshot|tangkap\s+layar|riset)\b',
-    ).hasMatch(low)) {
-      return true;
-    }
-    return false;
+  static final RegExp _sttTypoRe = RegExp(
+    r'\b(?:'
+    r'(bura|bukak|bukaa|buka\s+in)'
+    r'|(cendela)'
+    r'|(ccpt|ccpd|cat\s*gpt|cet\s*gpt|chat\s*gbt|chat\s*g\s*pt|chagpt|cgpt)'
+    r'|(cct|c\s+c\s+t|cat\s*cut|cap\s*cut|cap\s*cat|cap\s*card|kep\s*cut|kep\s*kat|kap\s*cut|kap\s*kat|cup\s*cut|cepcut|ceptut)'
+    r'|(gugel\s*krome?|google\s*krome?|gugle\s*chrome)'
+    r'|(whatapp|watsap|watsapp|wa\s+app)'
+    r'|(blander|blendar)'
+    r')\b',
+    caseSensitive: false,
+  );
+
+  /// Single-pass normalizer for frequent Indonesian/English STT misrecognitions
+  /// (e.g. `"CCT"` / `"cat Cut"` -> `"CapCut"`, `"CCPD"` -> `"ChatGPT"`).
+  static String normalizeSpokenTranscript(String text) {
+    if (text.isEmpty) return text;
+    return text.replaceAllMapped(_sttTypoRe, (m) {
+      if (m.group(4) != null) return 'CapCut';
+      if (m.group(3) != null) return 'ChatGPT';
+      if (m.group(1) != null) return 'buka';
+      if (m.group(2) != null) return 'jendela';
+      if (m.group(5) != null) return 'Google Chrome';
+      if (m.group(6) != null) return 'WhatsApp';
+      if (m.group(7) != null) return 'Blender';
+      return m.group(0) ?? '';
+    });
   }
 
-  /// Inserts a `mobile_live_v1` job, waits briefly for PC execution/approval,
-  /// and speaks the verified status back on the phone.
-  Future<void> executeRemoteCommandAndReply(String input) async {
-    final String clean = input.trim();
+  static final RegExp _remoteDeviceRe =
+      RegExp(r'\b(?:di|ke)\s+(?:laptop|pc|desktop|windows)\b');
+  static final RegExp _remoteNegOrQuestionRe = RegExp(
+    r'(?:\?|\b(?:jangan|gak\s+usah|ga\s+usah|nggak\s+usah|tidak\s+usah|batal(?:kan)?|apakah|bagaimana|gimana|kenapa|mengapa|cara\s+)\b)',
+  );
+  static final RegExp _remoteActionRe = RegExp(
+    r'\b(?:buka(?:kan|in)?|di\s*buka(?:kan|in)?|open|tutup(?:kan|in)?|di\s*tutup(?:kan|in)?|nutup(?:in)?|close|'
+    r'matikan|matiin|matin|di\s*mati(?:kan|in)|keluar(?:kan)?(?:\s+dari)?|hentikan|di\s*hentikan|quit|exit|kill|'
+    r'kontrol\s+layar|lihat\s+layar|cek\s+layar|periksa\s+layar|'
+    r'status\s+laptop|cek\s+status\s+laptop|jam\s+laptop|cek\s+jam\s+laptop|'
+    r'jalankan|jalanin|di\s*jalankan|launch|start|klik|ketik|tekan|scroll|gulir(?:kan)?|geser|rapikan|screenshot|tangkap\s+layar|riset)\b',
+  );
+
+  /// Detects phrases meant to control the Windows PC directly in any natural
+  /// word order (active or passive, e.g. `"blender 3d tolong ditutup"`).
+  static bool isRemoteDesktopCommand(String text) {
+    final String low = normalizeSpokenTranscript(text).toLowerCase().trim();
+    if (low.isEmpty) return false;
+    if (_remoteDeviceRe.hasMatch(low)) {
+      return true;
+    }
+    if (_remoteNegOrQuestionRe.hasMatch(low)) {
+      return false;
+    }
+    return _remoteActionRe.hasMatch(low);
+  }
+
+  /// Inserts a `mobile_live_v1` job, waits for PC execution/approval via
+  /// Supabase Realtime (with polling fallback), and speaks the verified status
+  /// back on the phone unless superseded/cancelled by [seq].
+  Future<void> executeRemoteCommandAndReply(String input, {int? seq}) async {
+    final String clean = normalizeSpokenTranscript(input.trim());
     if (clean.isEmpty) return;
+    if (seq != null && seq != _voiceTurnSeq) return;
     _cancelPillTimers();
     _voiceTranscript = '“$clean”';
     _voiceListening = false;
@@ -1633,52 +1839,102 @@ class NovaController extends ChangeNotifier {
     if (db == null || uid == null || db.auth.currentSession == null) {
       await _completeVoiceReply(
         'Masuk dengan Google terlebih dahulu agar perintah dapat dikirim ke Windows PC.',
+        seq: seq,
       );
       return;
     }
 
     final String jobId = _uuid.v4();
-    try {
-      await db.from('jobs').insert({
-        'id': jobId,
-        'user_id': uid,
-        'kind': 'mobile_live_v1',
-        'input': {'title': clean},
-        'status': 'queued',
-      });
-    } catch (_) {
-      await _completeVoiceReply(
-        'Gagal mengirim perintah ke Supabase Cloud. Periksa koneksi internet Anda.',
-      );
+    final List<Map<String, dynamic>> pushQueue = [];
+    Completer<void>? wake;
+    final Completer<void> cancelSignal = Completer<void>();
+    _cancelPendingRemoteWait();
+    _remoteWaitCancel = cancelSignal;
+
+    // Reuse the persistent owner-scoped Realtime channel and wait for
+    // SUBSCRIBED (max 900 ms on cold connect, 0 ms when already warm) so fast
+    // PC completions (<300 ms) are never missed before fallback polling.
+    await _ensureJobsRealtimeSubscribed(db, uid);
+    if (_disposed ||
+        cancelSignal.isCompleted ||
+        (seq != null && seq != _voiceTurnSeq)) {
+      if (identical(_remoteWaitCancel, cancelSignal)) _remoteWaitCancel = null;
       return;
     }
 
-    // Poll briefly so user hears real PC confirmation or approval prompt.
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
-    while (!_disposed && DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 900));
+    _pendingJobListeners[jobId] = (row) {
+      pushQueue.add(row);
+      final w = wake;
+      if (w != null && !w.isCompleted) w.complete();
+    };
+
+    try {
       try {
-        final row = await db
-            .from('jobs')
-            .select('status,result,error')
-            .eq('user_id', uid)
-            .eq('id', jobId)
-            .maybeSingle();
+        await db.from('jobs').insert({
+          'id': jobId,
+          'user_id': uid,
+          'kind': 'mobile_live_v1',
+          'input': {'title': clean},
+          'status': 'queued',
+        });
+      } catch (_) {
+        await _completeVoiceReply(
+          'Gagal mengirim perintah ke Supabase Cloud. Periksa koneksi internet Anda.',
+          seq: seq,
+        );
+        return;
+      }
+
+      final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
+      while (!_disposed &&
+          !cancelSignal.isCompleted &&
+          (seq == null || seq == _voiceTurnSeq) &&
+          DateTime.now().isBefore(deadline)) {
+        Map<String, dynamic>? row;
+        if (pushQueue.isNotEmpty) {
+          row = pushQueue.removeAt(0);
+        } else {
+          wake = Completer<void>();
+          await Future.any<void>([
+            wake.future,
+            cancelSignal.future,
+            Future<void>.delayed(const Duration(milliseconds: 700)),
+          ]);
+          wake = null;
+          if (_disposed ||
+              cancelSignal.isCompleted ||
+              (seq != null && seq != _voiceTurnSeq)) {
+            return;
+          }
+          if (pushQueue.isNotEmpty) {
+            row = pushQueue.removeAt(0);
+          } else {
+            try {
+              row = await db
+                  .from('jobs')
+                  .select('status,result,error')
+                  .eq('user_id', uid)
+                  .eq('id', jobId)
+                  .maybeSingle();
+            } catch (_) {}
+          }
+        }
         if (row == null) continue;
         final String st = (row['status'] ?? '').toString();
         final dynamic res = row['result'];
         if (st == 'done') {
-          final String reply = (res is Map ? res['reply'] : null)?.toString() ??
+          final String reply =
+              (res is Map ? res['reply'] : null)?.toString() ??
               'Perintah selesai dijalankan di Windows PC.';
           unawaited(refreshAll(force: true));
-          await _completeVoiceReply(reply);
+          await _completeVoiceReply(reply, seq: seq);
           return;
         }
         if (st == 'failed' || st == 'cancelled') {
           final String err =
               (row['error'] ?? 'Perintah gagal di Windows PC.').toString();
           unawaited(refreshAll(force: true));
-          await _completeVoiceReply(err);
+          await _completeVoiceReply(err, seq: seq);
           return;
         }
         if (st == 'running' && res is Map && res['approval'] is Map) {
@@ -1688,18 +1944,30 @@ class NovaController extends ChangeNotifier {
           await refreshAll(force: true);
           await _completeVoiceReply(
             'Menunggu persetujuan di menu Perlu perhatian: $summary',
+            seq: seq,
           );
           return;
         }
-      } catch (_) {}
-    }
+      }
 
-    await refreshAll(force: true);
-    await _completeVoiceReply(
-      _desktopOnline
-          ? 'Perintah dikirim ke Windows PC dan masih diproses. Pantau hasilnya di tab Tugas.'
-          : 'Windows PC sedang offline. Perintah mengantre di cloud sampai PC menyala kembali.',
-    );
+      if (_disposed ||
+          cancelSignal.isCompleted ||
+          (seq != null && seq != _voiceTurnSeq)) {
+        return;
+      }
+      await refreshAll(force: true);
+      await _completeVoiceReply(
+        _desktopOnline
+            ? 'Perintah dikirim ke Windows PC dan masih diproses. Pantau hasilnya di tab Tugas.'
+            : 'Windows PC sedang offline. Perintah mengantre di cloud sampai PC menyala kembali.',
+        seq: seq,
+      );
+    } finally {
+      _pendingJobListeners.remove(jobId);
+      if (identical(_remoteWaitCancel, cancelSignal)) {
+        _remoteWaitCancel = null;
+      }
+    }
   }
 
   /// Speaks [reply], then keeps the Nova Pill `Kartu jawaban` open until the
@@ -1723,7 +1991,7 @@ class NovaController extends ChangeNotifier {
   }
 
   Future<void> processVoiceOrTextPrompt(String input) async {
-    final clean = input.trim();
+    final clean = normalizeSpokenTranscript(input.trim());
     if (clean.isEmpty) return;
     // Interruption support: stop active TTS and invalidate any previous in-flight turn.
     final int seq = ++_voiceTurnSeq;
@@ -1761,13 +2029,14 @@ class NovaController extends ChangeNotifier {
       final ok = await launchPhoneApp(appName);
       await _completeVoiceReply(
         ok ? '$appName dibuka di HP.' : 'Aplikasi "$appName" tidak ditemukan di HP.',
+        seq: seq,
       );
       return;
     }
 
     // Route clear PC control phrases directly to Windows PC via Supabase Cloud.
     if (isRemoteDesktopCommand(clean)) {
-      await executeRemoteCommandAndReply(clean);
+      await executeRemoteCommandAndReply(clean, seq: seq);
       return;
     }
 
@@ -1779,6 +2048,7 @@ class NovaController extends ChangeNotifier {
       final labels = _attentionItems.map((e) => e.title).toList();
       await _completeVoiceReply(
         agendaSpeech(labels, _desktopOnline, _proposals.length),
+        seq: seq,
       );
       return;
     }

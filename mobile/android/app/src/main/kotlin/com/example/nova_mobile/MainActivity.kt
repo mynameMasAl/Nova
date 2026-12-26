@@ -114,6 +114,11 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (overlayPillPrefEnabled && hasOverlayPermission()) startOverlayServiceIfAllowed()
+    }
+
     private fun hasOverlayPermission(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         return Settings.canDrawOverlays(this)

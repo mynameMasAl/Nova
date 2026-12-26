@@ -41,17 +41,18 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     final session = _live;
     final bool wasFree = _freeLive;
     final bool quotaHit = status.toLowerCase().contains('kuota');
-    if (session != null && quotaHit && mounted) {
-      widget.controller.recordUsage('gemini_live', rateLimited: true);
+    if (session != null && (quotaHit || session.connectionFailed) && status.isNotEmpty && mounted) {
+      if (quotaHit) widget.controller.recordUsage('gemini_live', rateLimited: true);
       await session.close();
       if (!mounted || _live != session) return;
       setState(() => _live = null);
       _startFreeLive(
-        'Kuota Gemini Live habis → beralih otomatis ke Live Gratis (Edge TTS + DeepSeek).',
+        'Beralih ke pengenalan suara Android untuk melanjutkan perintah.',
       );
       return;
     }
     if (session == null && !wasFree) return;
+    widget.controller.voiceInterruptEnabled = false;
     setState(() {
       _live = null;
       _freeLive = false;
@@ -67,6 +68,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
 
   void _startFreeLive([String initialStatus = '']) {
     if (_freeLive) return;
+    widget.controller.voiceInterruptEnabled = true;
     setState(() {
       _typingMode = false;
       _freeLive = true;
@@ -141,6 +143,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     WidgetsBinding.instance.removeObserver(this);
     if (_freeLive) {
       _freeLive = false;
+      widget.controller.voiceInterruptEnabled = false;
       unawaited(Future<void>.microtask(widget.controller.stopListening));
     }
     unawaited(_live?.close());
@@ -438,6 +441,14 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
                     Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        if (ctrl.pillState == NovaPillVisualState.speaking) ...[
+                          NovaSecondaryPillButton(
+                            palette: p,
+                            label: 'Sela jawaban',
+                            onTap: ctrl.interruptAnswer,
+                          ),
+                          if (!_anyLiveActive) const SizedBox(height: 10),
+                        ],
                         if (!_anyLiveActive)
                           NovaPrimaryPillButton(
                             label: listening

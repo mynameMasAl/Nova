@@ -130,6 +130,10 @@ def create_app(services: Optional[NovaBackendServices] = None) -> FastAPI:
                     content={"detail": "Terlalu banyak permintaan. Coba lagi sebentar."},
                 )
             bucket.append(now)
+            if len(rate_buckets) > 256:
+                stale_ips = [ip for ip, b in rate_buckets.items() if not b or now - b[-1] > 60.0]
+                for ip in stale_ips:
+                    rate_buckets.pop(ip, None)
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -292,9 +296,12 @@ def create_app(services: Optional[NovaBackendServices] = None) -> FastAPI:
         audio: UploadFile = File(...),
         _user: AuthenticatedUser = Depends(require_auth),
     ) -> dict[str, str]:
-        raw = await audio.read()
+        max_audio_bytes = 25 * 1024 * 1024
+        raw = await audio.read(max_audio_bytes + 1)
         if not raw:
             raise HTTPException(status_code=400, detail="Audio kosong.")
+        if len(raw) > max_audio_bytes:
+            raise HTTPException(status_code=413, detail="Ukuran audio melebihi batas 25 MB.")
         return await asyncio.to_thread(svc.stt.transcribe_bytes, raw)
 
     @app.post("/speech/synthesize")
