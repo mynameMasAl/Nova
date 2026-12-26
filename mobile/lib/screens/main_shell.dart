@@ -154,10 +154,40 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 permRow(
                   iconKey: 'eye',
                   title: 'Tampil di atas aplikasi lain',
-                  subtitle: 'Jika diblokir Android, buka Info aplikasi Nova → menu ⋮ → Izinkan setelan terbatas (jika tersedia), lalu aktifkan Tampil di atas aplikasi lain.',
+                  subtitle:
+                      'Jika muncul "App was denied access": 1) ketuk Izinkan & coba aktifkan sekali, '
+                      '2) ketuk Buka Info Aplikasi lalu menu ⋮ → Allow restricted settings / Izinkan setelan terbatas, '
+                      '3) kembali & aktifkan lagi.',
                   granted: ctrl.overlayGranted,
                   onGrant: ctrl.requestOverlayPermission,
                 ),
+                if (!ctrl.overlayGranted)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 48, bottom: 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: ctrl.openAppInfoSettings,
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          foregroundColor: NovaPalette.accent,
+                        ),
+                        icon: const Icon(Icons.settings_outlined, size: 15),
+                        label: const Text(
+                          'Buka Info Aplikasi (menu ⋮)',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 NovaDivider(palette: p),
                 permRow(
                   iconKey: 'shield',

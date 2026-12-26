@@ -52,6 +52,10 @@ class MainActivity : FlutterActivity() {
                         openOverlaySettings()
                         result.success(hasOverlayPermission())
                     }
+                    "openAppInfoSettings" -> {
+                        openAppInfoSettings()
+                        result.success(true)
+                    }
                     "requestStoragePermission" -> {
                         requestStorageAccess()
                         result.success(hasStoragePermission())
@@ -190,6 +194,20 @@ class MainActivity : FlutterActivity() {
             startActivity(intent)
         } catch (_: Exception) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+        }
+    }
+
+    private fun openAppInfoSettings() {
+        try {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName"),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
         }
     }
 

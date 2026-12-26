@@ -573,6 +573,12 @@ class NovaController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> openAppInfoSettings() async {
+    try {
+      await _systemChannel.invokeMethod<dynamic>('openAppInfoSettings');
+    } catch (_) {}
+  }
+
   Future<void> requestStoragePermission() async {
     try {
       await _systemChannel.invokeMethod<dynamic>('requestStoragePermission');
