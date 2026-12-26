@@ -183,7 +183,7 @@ class LiquidGlassSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final BorderRadius br = BorderRadius.circular(borderRadius);
     final double sigma = backdropBlur
-        ? (palette.blurSigma * blurMultiplier).clamp(0.0, 24.0)
+        ? (palette.blurSigma * blurMultiplier).clamp(0.0, 12.0)
         : 0.0;
     final Color bg =
         customBg ??
@@ -196,8 +196,8 @@ class LiquidGlassSurface extends StatelessWidget {
         [
           BoxShadow(
             color: palette.cardShadow,
-            blurRadius: 24,
-            offset: const Offset(0, 8),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ];
 
@@ -1090,7 +1090,9 @@ class _LiquidFloatingBottomNavState extends State<LiquidFloatingBottomNav>
   @override
   void didUpdateWidget(covariant LiquidFloatingBottomNav oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.currentIndex != widget.currentIndex && !_dragging) {
+    if (oldWidget.currentIndex != widget.currentIndex &&
+        !_dragging &&
+        widget.pageOffsetListenable == null) {
       _pillPosAnim = Tween<double>(
         begin: _visualPos,
         end: widget.currentIndex.toDouble(),
@@ -1110,16 +1112,17 @@ class _LiquidFloatingBottomNavState extends State<LiquidFloatingBottomNav>
   @override
   Widget build(BuildContext context) {
     final int count = LiquidFloatingBottomNav.items.length;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          LiquidGlassSurface(
-            palette: widget.palette,
-            borderRadius: 32,
-            backdropBlur: true,
-            blurMultiplier: 2.0,
+    return RepaintBoundary(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LiquidGlassSurface(
+              palette: widget.palette,
+              borderRadius: 32,
+              backdropBlur: true,
+              blurMultiplier: 0.85,
             customBg: widget.palette.navBarBg,
             customBorder: widget.palette.navBarBorder,
             customShadow: [
@@ -1212,27 +1215,28 @@ class _LiquidFloatingBottomNavState extends State<LiquidFloatingBottomNav>
                             : 1.0;
                         return Stack(
                           children: [
-                            Positioned(
-                              left: pillLeft,
-                              top: 0,
-                              bottom: 0,
-                              width: itemW,
-                              child: Transform.scale(
-                                scaleX: _dragging ? 1.06 : elasticScale,
-                                scaleY: _dragging ? _stretch : 1.0,
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: widget.palette.navActivePillBg,
-                                    borderRadius: BorderRadius.circular(24),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.14,
+                            Transform.translate(
+                              offset: Offset(pillLeft, 0),
+                              child: SizedBox(
+                                width: itemW,
+                                height: 48,
+                                child: Transform.scale(
+                                  scaleX: _dragging ? 1.05 : elasticScale,
+                                  scaleY: _dragging ? _stretch : 1.0,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: widget.palette.navActivePillBg,
+                                      borderRadius: BorderRadius.circular(24),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withValues(
+                                            alpha: 0.14,
+                                          ),
+                                          blurRadius: 8,
+                                          offset: const Offset(0, 2),
                                         ),
-                                        blurRadius: 10,
-                                        offset: const Offset(0, 3),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1264,7 +1268,8 @@ class _LiquidFloatingBottomNavState extends State<LiquidFloatingBottomNav>
           ),
           // Clean floating clearance above the OS system gesture indicator (avoids double bar on Android)
           const SizedBox(height: 12),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2184,26 +2189,25 @@ Future<T?> showNovaGlassSheet<T>({
     builder: (ctx) {
       final double bottomInset = MediaQuery.viewInsetsOf(ctx).bottom;
       final double maxH = MediaQuery.sizeOf(ctx).height * maxHeightFraction;
-      return BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 20),
-          child: SafeArea(
-            top: false,
+      return Padding(
+        padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 20),
+        child: SafeArea(
+          top: false,
+          child: RepaintBoundary(
             child: LiquidGlassSurface(
               palette: palette,
               borderRadius: 30,
               backdropBlur: true,
-              blurMultiplier: 2.0,
+              blurMultiplier: 0.9,
               customBg: palette.modalBg,
               customBorder: palette.modalBorder,
               customShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(
-                    alpha: palette.isDark ? 0.55 : 0.16,
+                    alpha: palette.isDark ? 0.50 : 0.16,
                   ),
-                  blurRadius: 36,
-                  offset: const Offset(0, 14),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
                 ),
               ],
               padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
@@ -2270,13 +2274,12 @@ Future<String?> showNovaTextInputDialog({
       final double bottomInset = MediaQuery.viewInsetsOf(ctx).bottom;
       return Material(
         type: MaterialType.transparency,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-          child: Center(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(24, 24, 24, bottomInset + 24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 380),
+        child: Center(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(24, 24, 24, bottomInset + 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 380),
+              child: RepaintBoundary(
                 child: _NovaTextInputDialogCard(
                   palette: palette,
                   title: title,

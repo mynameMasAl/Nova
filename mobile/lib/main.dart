@@ -37,37 +37,80 @@ Future<void> main() async {
   runApp(NovaApp(controller: controller));
 }
 
-class NovaApp extends StatelessWidget {
+class NovaApp extends StatefulWidget {
   const NovaApp({super.key, required this.controller});
 
   final NovaController controller;
 
   @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (context, _) {
-        final NovaPalette p = controller.palette;
-        SystemChrome.setSystemUIOverlayStyle(
-          SystemUiOverlayStyle(
-            statusBarColor: Colors.transparent,
-            systemNavigationBarColor: Colors.transparent,
-            statusBarIconBrightness:
-                p.isDark ? Brightness.light : Brightness.dark,
-            systemNavigationBarIconBrightness:
-                p.isDark ? Brightness.light : Brightness.dark,
-          ),
-        );
+  State<NovaApp> createState() => _NovaAppState();
+}
 
-        return MaterialApp(
-          title: 'Nova',
-          debugShowCheckedModeBanner: false,
-          theme: p.toMaterialTheme(),
-          home: controller.supabaseConfigured
-              ? AccountGate(controller: controller)
-              : ProjectSetupScreen(controller: controller),
-        );
-      },
+class _NovaAppState extends State<NovaApp> {
+  late bool _isDark;
+  late NovaGlassEffect _glassEffect;
+  late bool _configured;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncSnapshot();
+    widget.controller.addListener(_onControllerChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant NovaApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      _syncSnapshot();
+      widget.controller.addListener(_onControllerChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  void _syncSnapshot() {
+    _isDark = widget.controller.palette.isDark;
+    _glassEffect = widget.controller.palette.glassEffect;
+    _configured = widget.controller.supabaseConfigured;
+  }
+
+  void _onControllerChanged() {
+    final bool nextDark = widget.controller.palette.isDark;
+    final NovaGlassEffect nextGlass = widget.controller.palette.glassEffect;
+    final bool nextCfg = widget.controller.supabaseConfigured;
+    // Only rebuild MaterialApp + ThemeData when theme or auth config actually changes.
+    // Avoids dropping 120 Hz frames during background sync/polling ticks.
+    if (nextDark != _isDark || nextGlass != _glassEffect || nextCfg != _configured) {
+      setState(_syncSnapshot);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final NovaPalette p = widget.controller.palette;
+    SystemChrome.setSystemUIOverlayStyle(
+      SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+        statusBarIconBrightness: p.isDark ? Brightness.light : Brightness.dark,
+        systemNavigationBarIconBrightness:
+            p.isDark ? Brightness.light : Brightness.dark,
+      ),
+    );
+
+    return MaterialApp(
+      title: 'Nova',
+      debugShowCheckedModeBanner: false,
+      theme: p.toMaterialTheme(),
+      home: widget.controller.supabaseConfigured
+          ? AccountGate(controller: widget.controller)
+          : ProjectSetupScreen(controller: widget.controller),
     );
   }
 }

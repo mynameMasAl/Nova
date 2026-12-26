@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -249,7 +250,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     setState(() => _tabIndex = idx);
     _pageCtrl.animateToPage(
       idx,
-      duration: const Duration(milliseconds: 360),
+      duration: const Duration(milliseconds: 260),
       curve: Curves.easeOutCubic,
     );
   }
@@ -641,107 +642,117 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
               children: [
                 SafeArea(
                   bottom: false,
-                  child: PageView(
-                    controller: _pageCtrl,
-                    physics: const BouncingScrollPhysics(),
-                    onPageChanged: (idx) {
-                      if (idx != _tabIndex && mounted) {
-                        setState(() => _tabIndex = idx);
-                      }
-                    },
-                    children: [
-                      _BerandaTab(
-                        ctrl: ctrl,
-                        onOpenVoice: _openVoiceAssistant,
-                        onOpenModeTab: () => _selectTab(2),
-                        onOpenAttention: (item) => item.id.isEmpty
-                            ? _showNewCommandSheet()
-                            : _openProposal(item),
-                        onOpenBriefing: _openBriefingSheet,
-                      ),
-                      _TugasTab(
-                        ctrl: ctrl,
-                        onOpenProposal: _openProposal,
-                        onAddCommand: _showNewCommandSheet,
-                      ),
-                      _ModeTab(
-                        ctrl: ctrl,
-                        onEditMode: _openEditMode,
-                      ),
-                      _PengaturanTab(
-                        ctrl: ctrl,
-                        onOpenGoogleAccount: () => _showInfoSheet(
-                          'Akun Google',
-                          ctrl.userEmail.isEmpty
-                              ? 'Masuk sebagai ${ctrl.displayName}'
-                              : 'Masuk sebagai ${ctrl.displayName}\n${ctrl.userEmail}',
-                          extraAction: NovaPrimaryPillButton(
-                            label: 'Keluar dari Akun Google',
-                            onTap: () async {
-                              Navigator.pop(context);
-                              final prefs =
-                                  await SharedPreferences.getInstance();
-                              await prefs.remove('confirmedGoogleAccount');
-                              if (ctrl.supabaseConfigured) {
-                                await Supabase.instance.client.auth.signOut();
-                              }
-                            },
+                  child: RepaintBoundary(
+                    child: PageView(
+                      controller: _pageCtrl,
+                      physics: const BouncingScrollPhysics(),
+                      onPageChanged: (idx) {
+                        if (idx != _tabIndex && mounted) {
+                          setState(() => _tabIndex = idx);
+                        }
+                      },
+                      children: [
+                        _KeepAliveTab(
+                          child: _BerandaTab(
+                            ctrl: ctrl,
+                            onOpenVoice: _openVoiceAssistant,
+                            onOpenModeTab: () => _selectTab(2),
+                            onOpenAttention: (item) => item.id.isEmpty
+                                ? _showNewCommandSheet()
+                                : _openProposal(item),
+                            onOpenBriefing: _openBriefingSheet,
                           ),
                         ),
-                        onOpenDesktopStatus: () => _showInfoSheet(
-                          'Desktop ${ctrl.displayName}',
-                          ctrl.desktopOnline
-                              ? 'Desktop sedang ONLINE dan terhubung lewat Supabase Cloud Relay. Anda bisa mengontrol PC dari HP meskipun beda jaringan Wi-Fi atau memakai data seluler (4G/5G).'
-                              : 'Desktop sedang OFFLINE. Pastikan aplikasi Nova Desktop berjalan di Windows PC. Perintah yang Anda kirim tetap mengantre di Supabase Cloud sampai PC menyala.',
-                          extraAction: NovaPrimaryPillButton(
-                            label: 'Muat Ulang Status',
-                            onTap: () {
-                              Navigator.pop(context);
-                              ctrl.refreshAll();
-                            },
+                        _KeepAliveTab(
+                          child: _TugasTab(
+                            ctrl: ctrl,
+                            onOpenProposal: _openProposal,
+                            onAddCommand: _showNewCommandSheet,
                           ),
                         ),
-                        onOpenServices: () => _showInfoSheet(
-                          'Layanan terhubung',
-                          '• Gmail & Google Kalender: dikelola aman terenkripsi di aplikasi Desktop.\n'
-                          '• WhatsApp: menangkap ringkasan notifikasi penting & pesan gateway.\n'
-                          '• Discord: merangkum info server/channel kampus sesuai aturan di Desktop.',
+                        _KeepAliveTab(
+                          child: _ModeTab(
+                            ctrl: ctrl,
+                            onEditMode: _openEditMode,
+                          ),
                         ),
-                        onOpenUsageQuota: _showUsageQuotaSheet,
-                        onOpenNotifPref: () => _showChoiceSheet(
-                          'Notifikasi',
-                          const [
-                            'Hanya yang penting',
-                            'Semua pengingat & tugas',
-                            'Senyap saat mode fokus',
-                          ],
-                          ctrl.notificationPref,
-                          ctrl.setNotificationPref,
+                        _KeepAliveTab(
+                          child: _PengaturanTab(
+                            ctrl: ctrl,
+                            onOpenGoogleAccount: () => _showInfoSheet(
+                              'Akun Google',
+                              ctrl.userEmail.isEmpty
+                                  ? 'Masuk sebagai ${ctrl.displayName}'
+                                  : 'Masuk sebagai ${ctrl.displayName}\n${ctrl.userEmail}',
+                              extraAction: NovaPrimaryPillButton(
+                                label: 'Keluar dari Akun Google',
+                                onTap: () async {
+                                  Navigator.pop(context);
+                                  final prefs =
+                                      await SharedPreferences.getInstance();
+                                  await prefs.remove('confirmedGoogleAccount');
+                                  if (ctrl.supabaseConfigured) {
+                                    await Supabase.instance.client.auth.signOut();
+                                  }
+                                },
+                              ),
+                            ),
+                            onOpenDesktopStatus: () => _showInfoSheet(
+                              'Desktop ${ctrl.displayName}',
+                              ctrl.desktopOnline
+                                  ? 'Desktop sedang ONLINE dan terhubung lewat Supabase Cloud Relay. Anda bisa mengontrol PC dari HP meskipun beda jaringan Wi-Fi atau memakai data seluler (4G/5G).'
+                                  : 'Desktop sedang OFFLINE. Pastikan aplikasi Nova Desktop berjalan di Windows PC. Perintah yang Anda kirim tetap mengantre di Supabase Cloud sampai PC menyala.',
+                              extraAction: NovaPrimaryPillButton(
+                                label: 'Muat Ulang Status',
+                                onTap: () {
+                                  Navigator.pop(context);
+                                  ctrl.refreshAll();
+                                },
+                              ),
+                            ),
+                            onOpenServices: () => _showInfoSheet(
+                              'Layanan terhubung',
+                              '• Gmail & Google Kalender: dikelola aman terenkripsi di aplikasi Desktop.\n'
+                              '• WhatsApp: menangkap ringkasan notifikasi penting & pesan gateway.\n'
+                              '• Discord: merangkum info server/channel kampus sesuai aturan di Desktop.',
+                            ),
+                            onOpenUsageQuota: _showUsageQuotaSheet,
+                            onOpenNotifPref: () => _showChoiceSheet(
+                              'Notifikasi',
+                              const [
+                                'Hanya yang penting',
+                                'Semua pengingat & tugas',
+                                'Senyap saat mode fokus',
+                              ],
+                              ctrl.notificationPref,
+                              ctrl.setNotificationPref,
+                            ),
+                            onOpenVoiceSettings: _openVoiceSettingsSheet,
+                            onOpenVoiceLang: () => _showChoiceSheet(
+                              'Suara & bahasa',
+                              const [
+                                'Otomatis · Indonesia / Inggris',
+                                'Bahasa Indonesia',
+                                'English (US)',
+                              ],
+                              ctrl.voiceLanguagePref,
+                              ctrl.setVoiceLanguagePref,
+                            ),
+                            onOpenPillPos: () => _showChoiceSheet(
+                              'Posisi Nova Pill',
+                              const [
+                                'Atas tengah · bisa diseret',
+                                'Atas kanan · melayang',
+                                'Bebas · ingat posisi geser',
+                              ],
+                              ctrl.pillPosition,
+                              ctrl.setPillPosition,
+                            ),
+                            onOpenPermissions: () => _showPermissionsSheet(),
+                          ),
                         ),
-                        onOpenVoiceSettings: _openVoiceSettingsSheet,
-                        onOpenVoiceLang: () => _showChoiceSheet(
-                          'Suara & bahasa',
-                          const [
-                            'Otomatis · Indonesia / Inggris',
-                            'Bahasa Indonesia',
-                            'English (US)',
-                          ],
-                          ctrl.voiceLanguagePref,
-                          ctrl.setVoiceLanguagePref,
-                        ),
-                        onOpenPillPos: () => _showChoiceSheet(
-                          'Posisi Nova Pill',
-                          const [
-                            'Atas tengah · bisa diseret',
-                            'Atas kanan · melayang',
-                            'Bebas · ingat posisi geser',
-                          ],
-                          ctrl.pillPosition,
-                          ctrl.setPillPosition,
-                        ),
-                        onOpenPermissions: () => _showPermissionsSheet(),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
 
@@ -1354,6 +1365,7 @@ class _BerandaTab extends StatelessWidget {
       color: NovaPalette.accent,
       onRefresh: ctrl.refreshAll,
       child: ListView(
+        scrollCacheExtent: const ScrollCacheExtent.pixels(600),
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
         ),
@@ -1733,6 +1745,7 @@ class _TugasTab extends StatelessWidget {
       color: NovaPalette.accent,
       onRefresh: ctrl.refreshAll,
       child: ListView(
+        scrollCacheExtent: const ScrollCacheExtent.pixels(600),
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
         ),
@@ -2052,6 +2065,7 @@ class _ModeTab extends StatelessWidget {
     final saved = ctrl.modes.where((m) => m.id != active.id).toList();
 
     return ListView(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(24, 4, 24, 118),
       children: [
@@ -2252,6 +2266,7 @@ class _PengaturanTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ctrl.palette;
     return ListView(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(24, 4, 24, 118),
       children: [
@@ -2783,5 +2798,28 @@ class _SettingsRow extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Keeps each PageView tab alive and isolated in its own GPU repaint layer
+/// so switching tabs and scrolling stay fluid at 120 Hz.
+class _KeepAliveTab extends StatefulWidget {
+  const _KeepAliveTab({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveTab> createState() => _KeepAliveTabState();
+}
+
+class _KeepAliveTabState extends State<_KeepAliveTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return RepaintBoundary(child: widget.child);
   }
 }
