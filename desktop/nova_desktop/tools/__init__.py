@@ -10,8 +10,26 @@ from ..db.repositories import NovaRepository
 from ..system.desktop_controller import DesktopController
 from ..system.permissions import PermissionStore
 from .base import ToolRegistry
+from .browser_tool import (
+    BrowserClickTool,
+    BrowserCloseTool,
+    BrowserOpenTool,
+    BrowserSnapshotTool,
+    BrowserTypeTool,
+    NovaBrowserSession,
+    WebFetchUrlTool,
+)
 from .calendar_tool import CalendarCreateTool, CalendarListTool
 from .discord_tool import DiscordSummaryTool
+from .docs_tool import (
+    DocIndexTool,
+    DocReadTool,
+    DocSearchAndSummarizeTool,
+    DocSearchTool,
+    DocSummarizeFolderTool,
+)
+from .email_imap_tool import ImapEmailListTool, ImapEmailReadTool
+from .skills_tool import SkillLoadTool
 from .files_tool import (
     FilesDeleteTool,
     FilesMoveTool,
@@ -83,6 +101,28 @@ def build_default_registry(
     registry.register(ResearchSearchTool(repo=repo))
     registry.register(NewsBriefingTool(repo=repo, llm=llm))
     registry.register(ModesActivateTool(repo=repo, on_mode_activated=on_mode_activated))
+
+    # Document reading (MarkItDown), zero-token FTS5 BM25 search, and cached map-reduce summary
+    registry.register(DocReadTool())
+    registry.register(DocIndexTool())
+    registry.register(DocSearchTool())
+    registry.register(DocSummarizeFolderTool(llm=llm))
+    registry.register(DocSearchAndSummarizeTool(llm=llm))
+
+    # Read-only IMAP email (non-Gmail / campus accounts) & progressive-disclosure Agent Skills
+    registry.register(ImapEmailListTool(settings=settings))
+    registry.register(ImapEmailReadTool(settings=settings))
+    registry.register(SkillLoadTool())
+
+    # Safe web fetch (Jina Reader) & Playwright Chrome automation (isolated Chrome 136+ profile)
+    browser_session = NovaBrowserSession()
+    registry.browser_session = browser_session  # type: ignore[attr-defined]
+    registry.register(WebFetchUrlTool())
+    registry.register(BrowserOpenTool(session=browser_session))
+    registry.register(BrowserSnapshotTool(session=browser_session))
+    registry.register(BrowserClickTool(session=browser_session))
+    registry.register(BrowserTypeTool(session=browser_session))
+    registry.register(BrowserCloseTool(session=browser_session))
 
     # Nova cursor + desktop controller tools (Skydive-style closed-loop interaction)
     registry.register(ScreenInspectTool(llm=llm, controller=controller, permission_store=permissions))

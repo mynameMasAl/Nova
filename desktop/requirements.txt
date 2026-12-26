@@ -29,5 +29,8 @@ mss==10.2.0
 pillow==13.0.0
 uiautomation==2.0.29
 discord.py==2.7.1
+markitdown[pdf,docx,pptx,xlsx]==0.1.10
+ddgs==9.16.1
+playwright==1.66.1
 pytest==9.2.0
 pytest-asyncio==1.5.0

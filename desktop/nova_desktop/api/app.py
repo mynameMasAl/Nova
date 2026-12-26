@@ -100,6 +100,9 @@ def create_app(services: Optional[NovaBackendServices] = None) -> FastAPI:
         finally:
             mobile.cancel()
             await asyncio.gather(mobile, return_exceptions=True)
+            browser_sess = getattr(svc.tools, "browser_session", None)
+            if browser_sess is not None:
+                await browser_sess.close()
             svc.scheduler.stop()
             await svc.job_runner.stop()
             svc.awake.disable()
