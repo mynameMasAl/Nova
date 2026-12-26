@@ -24,6 +24,7 @@ class MobileWorker:
         self.auth = None
         self.next_subscribe = 0.0
         self.job_hints = deque(maxlen=64)
+        self._err_streak = 0
 
     async def subscribe(self, uid, token):
         if self.realtime and self.auth == (uid, token) and self.realtime.is_connected:
@@ -74,10 +75,15 @@ class MobileWorker:
                                     self.next_subscribe = time.monotonic() + 15
                             rt_ok = bool(self.realtime and self.realtime.is_connected)
                             delay = 0 if self.job_hints else (0.75 if rt_ok else 0.30)
+                            self._err_streak = 0
                         else:
                             await self.disconnect()
+                            self._err_streak = 0
                     except Exception as exc:
-                        logger.warning("Sinkronisasi Nova Live tertunda (%s)", type(exc).__name__)
+                        self._err_streak = min(self._err_streak + 1, 5)
+                        delay = min(10.0, 2.0 * self._err_streak)
+                        if self._err_streak == 1 or self._err_streak == 5:
+                            logger.warning("Sinkronisasi Nova Live tertunda (%s, retry %.0fs)", type(exc).__name__, delay)
                     with suppress(TimeoutError):
                         await asyncio.wait_for(self.wake.wait(), delay)
         finally:

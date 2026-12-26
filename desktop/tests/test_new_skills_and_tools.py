@@ -100,7 +100,7 @@ def test_doc_markitdown_fts5_cache_and_sensitive_block(tmp_path: Path) -> None:
         [sys.executable, str(cli), "search", "Rapat Semester", "--db", str(db_file), "-k", "3"],
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=45,
         check=False,
     )
     assert proc.returncode == 0

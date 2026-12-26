@@ -243,7 +243,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun startOverlayServiceIfAllowed() {
-        if (!hasOverlayPermission()) return
+        if (!hasOverlayPermission() || NovaPillOverlayService.isRunning) return
         val intent = Intent(this, NovaPillOverlayService::class.java)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

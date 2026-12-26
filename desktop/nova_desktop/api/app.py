@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -29,6 +30,8 @@ from ..system.desktop_controller import DesktopController, ScreenControllerState
 from ..system.permissions import PermissionStore
 from ..tools import build_default_registry
 from ..tools.whatsapp_tool import ingest_whatsapp_notification
+
+logger = logging.getLogger(__name__)
 
 
 class CommandRequest(BaseModel):
@@ -198,8 +201,9 @@ def create_app(services: Optional[NovaBackendServices] = None) -> FastAPI:
         if updated["status"] == "approved":
             try:
                 exec_result = await svc.agent_loop.execute_approved_action(approval_id)
-            except Exception as exc:
-                raise HTTPException(status_code=500, detail=str(exc)) from exc
+            except Exception:
+                logger.exception("Approved action execution failed for %s", approval_id)
+                raise HTTPException(status_code=500, detail="Eksekusi aksi gagal di desktop.") from None
         return {"id": updated["id"], "status": updated["status"], "result": exec_result}
 
     @app.post("/modes/{mode_id}/activate")
@@ -314,8 +318,9 @@ def create_app(services: Optional[NovaBackendServices] = None) -> FastAPI:
     ) -> Response:
         try:
             audio_bytes, provider = await svc.tts.synthesize(body.text, voice_override=body.voice)
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except Exception:
+            logger.exception("TTS synthesis failed")
+            raise HTTPException(status_code=503, detail="Sintesis suara sedang tidak tersedia.") from None
         media = "audio/mpeg" if provider == "edge-tts" else "audio/wav"
         return Response(content=audio_bytes, media_type=media, headers={"X-Nova-TTS-Provider": provider})
 
